@@ -117,11 +117,16 @@ class InboxActivity : AppCompatActivity() {
         if (folders.isEmpty()) return listOf(MailFolder.INBOX)
 
         val inbox = folders.firstOrNull { it.isInbox } ?: MailFolder.INBOX
-        // Tra più cartelle "inviata" scegliamo quella che contiene davvero i messaggi
+
+        // Alcuni server espongono doppioni vuoti di sistema (es. __liberosms/sent):
+        // tra cartelle con lo stesso ruolo scegliamo quella che contiene i messaggi.
+        fun bestOf(role: String) =
+            folders.filter { it.displayName == role }.maxByOrNull { it.total }
+
         val sent = folders.filter { it.isSent }.maxByOrNull { it.total }
-        val trash = folders.firstOrNull { it.displayName == "Cestino" }
-        val spam = folders.firstOrNull { it.displayName == "Posta indesiderata" }
-        val drafts = folders.firstOrNull { it.displayName == "Bozze" }
+        val drafts = bestOf("Bozze")
+        val trash = bestOf("Cestino")
+        val spam = bestOf("Posta indesiderata")
 
         return listOfNotNull(inbox, sent, drafts, trash, spam)
     }

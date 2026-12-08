@@ -460,11 +460,37 @@ class MailClient(
 
     private fun moveToTrash(store: Store, source: Folder, msgs: Array<Message>) {
         if (msgs.isEmpty()) return
-        val trash = findFolder(store, TRASH_CANDIDATES)
+        val trash = findTrashFolder(store)
         if (trash != null && trash.fullName != source.fullName) {
             try { source.copyMessages(msgs, trash) } catch (_: Exception) {}
         }
         for (m in msgs) m.setFlag(Flags.Flag.DELETED, true)
+    }
+
+    /**
+     * Cerca il Cestino reale: i nomi variano per maiuscole e alcuni server
+     * espongono doppioni vuoti di sistema, quindi tra i candidati scegliamo
+     * quello che contiene piu messaggi.
+     */
+    private fun findTrashFolder(store: Store): Folder? {
+        val candidates = ArrayList<Folder>()
+        try {
+            for (f in store.defaultFolder.list("*")) {
+                try {
+                    if ((f.type and Folder.HOLDS_MESSAGES) == 0) continue
+                    val lower = f.fullName.lowercase()
+                    if (TRASH_HINTS.any { lower.contains(it) }) candidates.add(f)
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (candidates.isNotEmpty()) {
+            return candidates.maxByOrNull { f ->
+                try { f.messageCount } catch (_: Exception) { -1 }
+            }
+        }
+        return findFolder(store, TRASH_CANDIDATES)
     }
 
     private fun findFolder(store: Store, candidates: List<String>): Folder? {
@@ -587,7 +613,10 @@ class MailClient(
             "Cestino", "Trash", "INBOX.Trash", "Deleted", "Posta eliminata", "Deleted Messages"
         )
 
-        private val SENT_HINTS = listOf("sent", "inviat", "gesendet", "enviad")
+        // Libero usa "outbox" per la posta inviata, non "sent"
+        private val SENT_HINTS = listOf("sent", "inviat", "outbox", "gesendet", "enviad")
+
+        private val TRASH_HINTS = listOf("trash", "cestino", "eliminat", "deleted")
 
         private val KNOWN_FOLDERS = listOf(
             "INBOX",
