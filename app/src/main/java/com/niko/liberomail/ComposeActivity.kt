@@ -53,6 +53,35 @@ class ComposeActivity : AppCompatActivity() {
 
         binding.btnRubrica.setOnClickListener { pickFromRubrica() }
         binding.btnPhone.setOnClickListener { pickFromPhone() }
+        binding.btnToggleCc.setOnClickListener { toggleCc() }
+
+        prefill()
+    }
+
+    /** Riempie i campi quando si arriva da Rispondi, Rispondi a tutti o Inoltra. */
+    private fun prefill() {
+        intent.getStringExtra(EXTRA_TO)?.let { binding.etTo.setText(it) }
+        intent.getStringExtra(EXTRA_SUBJECT)?.let { binding.etSubject.setText(it) }
+        intent.getStringExtra(EXTRA_BODY)?.let {
+            binding.etBody.setText(it)
+            binding.etBody.setSelection(0)
+        }
+        val cc = intent.getStringExtra(EXTRA_CC).orEmpty()
+        if (cc.isNotBlank()) {
+            binding.etCc.setText(cc)
+            showCc(true)
+        }
+        // Se i destinatari ci sono già, parte dal testo del messaggio
+        if (!binding.etTo.text.isNullOrBlank()) binding.etBody.requestFocus()
+    }
+
+    private fun toggleCc() {
+        showCc(binding.boxCc.visibility != View.VISIBLE)
+    }
+
+    private fun showCc(show: Boolean) {
+        binding.boxCc.visibility = if (show) View.VISIBLE else View.GONE
+        binding.btnToggleCc.text = if (show) "Togli Cc" else "Aggiungi Cc"
     }
 
     private fun addRecipient(email: String?) {
@@ -106,6 +135,7 @@ class ComposeActivity : AppCompatActivity() {
 
     private fun send() {
         val to = binding.etTo.text?.toString()?.trim().orEmpty()
+        val cc = binding.etCc.text?.toString()?.trim().orEmpty()
         val subject = binding.etSubject.text?.toString()?.trim().orEmpty()
         val body = binding.etBody.text?.toString().orEmpty()
 
@@ -121,7 +151,7 @@ class ComposeActivity : AppCompatActivity() {
                     MailClient(
                         store.imapHost, store.imapPort, store.email, store.password,
                         store.smtpHost, store.smtpPort
-                    ).sendEmail(to, subject, body)
+                    ).sendEmail(to, subject, body, cc)
                 }
             }
             setSending(false)
@@ -140,7 +170,15 @@ class ComposeActivity : AppCompatActivity() {
     private fun setSending(sending: Boolean) {
         binding.progress.visibility = if (sending) View.VISIBLE else View.GONE
         binding.etTo.isEnabled = !sending
+        binding.etCc.isEnabled = !sending
         binding.etSubject.isEnabled = !sending
         binding.etBody.isEnabled = !sending
+    }
+
+    companion object {
+        const val EXTRA_TO = "extra_to"
+        const val EXTRA_CC = "extra_cc"
+        const val EXTRA_SUBJECT = "extra_subject"
+        const val EXTRA_BODY = "extra_body"
     }
 }

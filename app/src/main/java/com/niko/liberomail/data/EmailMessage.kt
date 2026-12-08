@@ -14,6 +14,9 @@ data class EmailMessage(
     val body: String = "",
     val isHtml: Boolean = false,
     val sizeBytes: Int = -1,
+    val toRecipients: String = "",
+    val ccRecipients: String = "",
+    val replyTo: String = "",
     val unsubscribeUrl: String? = null,
     val unsubscribeMailto: String? = null,
     val oneClickUnsub: Boolean = false

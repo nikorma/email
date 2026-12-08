@@ -221,6 +221,12 @@ class MailClient(
                     } catch (_: Exception) { null }
                     val unsubUrl = unsubRaw?.let { extractUnsubUrl(it) }
 
+                    val toList = addressList(msg, Message.RecipientType.TO)
+                    val ccList = addressList(msg, Message.RecipientType.CC)
+                    val replyToAddr = try {
+                        (msg.replyTo?.firstOrNull() as? InternetAddress)?.address ?: ""
+                    } catch (_: Exception) { "" }
+
                     EmailMessage(
                         uid = uid,
                         contact = if (isSent) formatRecipient(msg) else formatFrom(msg),
@@ -231,6 +237,9 @@ class MailClient(
                         outgoing = isSent,
                         body = html,
                         isHtml = isHtml,
+                        toRecipients = toList,
+                        ccRecipients = ccList,
+                        replyTo = replyToAddr,
                         unsubscribeUrl = unsubUrl,
                         unsubscribeMailto = unsubRaw?.let { extractUnsubMailto(it) },
                         oneClickUnsub = unsubUrl != null &&
@@ -642,7 +651,7 @@ class MailClient(
             .filter { it.uid > sinceUid }
 
     /** Invia un'email via SMTP. [to] può contenere più indirizzi separati da virgola. */
-    fun sendEmail(to: String, subject: String, body: String) {
+    fun sendEmail(to: String, subject: String, body: String, cc: String = "") {
         val useSsl = smtpPort == 465
         val props = Properties().apply {
             if (useSsl) {
@@ -669,6 +678,9 @@ class MailClient(
         val msg = MimeMessage(session)
         msg.setFrom(InternetAddress(user))
         msg.setRecipients(Message.RecipientType.TO, InternetAddress.parse(to, false))
+        if (cc.isNotBlank()) {
+            msg.setRecipients(Message.RecipientType.CC, InternetAddress.parse(cc, false))
+        }
         msg.subject = MimeUtility.encodeText(subject, "UTF-8", null)
         msg.setText(body, "UTF-8")
         msg.sentDate = Date()
@@ -738,6 +750,17 @@ class MailClient(
     private fun formatRecipient(msg: Message): String {
         val to = try { msg.getRecipients(Message.RecipientType.TO) } catch (_: Exception) { null }
         return addressLabel(to?.firstOrNull()) ?: "(destinatario sconosciuto)"
+    }
+
+    /** Tutti gli indirizzi di un campo (A: o Cc:), separati da virgola. */
+    private fun addressList(msg: Message, type: Message.RecipientType): String {
+        return try {
+            (msg.getRecipients(type) ?: return "")
+                .mapNotNull { (it as? InternetAddress)?.address }
+                .joinToString(", ")
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     private fun rawRecipient(msg: Message): String {

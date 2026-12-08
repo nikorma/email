@@ -18,6 +18,12 @@
         <item name="android:textSize">15sp</item>
     </style>
 
+    <style name="App.Button.TextOnly" parent="Widget.Material3.Button.TextButton">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
     <style name="App.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
         <item name="cornerRadius">14dp</item>
         <item name="android:textAllCaps">false</item>

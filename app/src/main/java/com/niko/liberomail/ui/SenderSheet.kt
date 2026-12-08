@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import com.niko.liberomail.data.ContactStore
 import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.data.MailRule
@@ -35,16 +34,15 @@ object SenderSheet {
         val policies = NewsletterPolicyStore(context)
         val policy = policies.policyFor(address)
 
-        data class Item(val label: String, val run: () -> Unit)
-        val items = mutableListOf<Item>()
+        val items = mutableListOf<ActionPanel.Action>()
 
-        items.add(Item("Copia indirizzo") { copy(context, address) })
+        items.add(ActionPanel.Action("Copia indirizzo") { copy(context, address) })
 
         if (onDeleteThis != null) {
-            items.add(Item("Sposta questo messaggio nel Cestino") { onDeleteThis() })
+            items.add(ActionPanel.Action("Sposta questo messaggio nel Cestino") { onDeleteThis() })
         }
 
-        items.add(Item("Cestina sempre da questo mittente") {
+        items.add(ActionPanel.Action("Cestina sempre da questo mittente") {
             policies.setPolicy(address, NewsletterPolicyStore.Policy.TRASH)
             RulesStore(context).addRule(
                 MailRule(id = "", sender = address, action = MailRule.Action.TRASH)
@@ -54,7 +52,7 @@ object SenderSheet {
         })
 
         if (policy != NewsletterPolicyStore.Policy.KEEP) {
-            items.add(Item("Tieni sempre in arrivo") {
+            items.add(ActionPanel.Action("Tieni sempre in arrivo") {
                 policies.setPolicy(address, NewsletterPolicyStore.Policy.KEEP)
                 toast(context, "Messaggi da $address sempre in arrivo")
                 onChanged?.invoke()
@@ -62,15 +60,15 @@ object SenderSheet {
         }
 
         if (onUnsubscribe != null) {
-            items.add(Item("Disiscriviti da questa mailing list") { onUnsubscribe() })
+            items.add(ActionPanel.Action("Disiscriviti da questa mailing list") { onUnsubscribe() })
         }
 
-        items.add(Item("Aggiungi alla rubrica") {
+        items.add(ActionPanel.Action("Aggiungi alla rubrica") {
             ContactStore(context).addContact(message.contact, address)
             toast(context, "Contatto aggiunto alla rubrica")
         })
 
-        items.add(Item("Scrivi a questo indirizzo") {
+        items.add(ActionPanel.Action("Scrivi a questo indirizzo") {
             try {
                 context.startActivity(
                     Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$address"))
@@ -88,12 +86,13 @@ object SenderSheet {
             NewsletterPolicyStore.Policy.UNSUBSCRIBED -> "Impostato: disiscritto"
         }
 
-        AlertDialog.Builder(context)
-            .setTitle(message.contact)
-            .setMessage(if (stato.isBlank()) address else "$address\n\n$stato")
-            .setItems(items.map { it.label }.toTypedArray()) { _, which -> items[which].run() }
-            .setNegativeButton("Chiudi", null)
-            .show()
+        ActionPanel.show(
+            context = context,
+            title = message.contact,
+            subtitle = address,
+            state = stato.ifBlank { null },
+            actions = items
+        )
     }
 
     private fun copy(context: Context, address: String) {

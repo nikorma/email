@@ -8,6 +8,19 @@
         android:title="Elimina"
         app:showAsAction="ifRoom" />
     <item
+        android:id="@+id/action_reply"
+        android:icon="@drawable/ic_reply"
+        android:title="Rispondi"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_reply_all"
+        android:title="Rispondi a tutti"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_forward"
+        android:title="Inoltra"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_sender"
         android:title="Mittente e opzioni"
         app:showAsAction="never" />

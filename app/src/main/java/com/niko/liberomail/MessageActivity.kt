@@ -1,5 +1,6 @@
 package com.niko.liberomail
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.text.format.DateUtils
@@ -150,9 +151,85 @@ class MessageActivity : AppCompatActivity() {
             android.R.id.home -> { finish(); true }
             R.id.action_delete -> { confirmDelete(); true }
             R.id.action_sender -> { showSenderSheet(); true }
+            R.id.action_reply -> { reply(all = false); true }
+            R.id.action_reply_all -> { reply(all = true); true }
+            R.id.action_forward -> { forward(); true }
             else -> super.onOptionsItemSelected(item)
         }
     }
+
+    /** Rispondi al mittente, o a tutti i destinatari del messaggio. */
+    private fun reply(all: Boolean) {
+        val msg = current ?: return
+        val me = store.email.lowercase()
+
+        val to = msg.replyTo.ifBlank { msg.address }.ifBlank { msg.contact }
+
+        val cc = if (!all) "" else {
+            (splitAddresses(msg.toRecipients) + splitAddresses(msg.ccRecipients))
+                .filter { it.lowercase() != me && it.lowercase() != to.lowercase() }
+                .distinct()
+                .joinToString(", ")
+        }
+
+        val subject =
+            if (msg.subject.startsWith("Re:", true)) msg.subject else "Re: ${msg.subject}"
+
+        startActivity(Intent(this, ComposeActivity::class.java).apply {
+            putExtra(ComposeActivity.EXTRA_TO, to)
+            putExtra(ComposeActivity.EXTRA_CC, cc)
+            putExtra(ComposeActivity.EXTRA_SUBJECT, subject)
+            putExtra(ComposeActivity.EXTRA_BODY, quoted(msg))
+        })
+    }
+
+    /** Inoltra il messaggio: destinatario da scegliere, testo già pronto. */
+    private fun forward() {
+        val msg = current ?: return
+        val subject =
+            if (msg.subject.startsWith("Fwd:", true)) msg.subject else "Fwd: ${msg.subject}"
+
+        startActivity(Intent(this, ComposeActivity::class.java).apply {
+            putExtra(ComposeActivity.EXTRA_SUBJECT, subject)
+            putExtra(ComposeActivity.EXTRA_BODY, quoted(msg))
+        })
+    }
+
+    /** Testo originale citato sotto la risposta. */
+    private fun quoted(msg: EmailMessage): String {
+        val data = if (msg.dateMillis > 0) {
+            DateUtils.formatDateTime(
+                this, msg.dateMillis,
+                DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_YEAR
+            )
+        } else ""
+
+        val testo = htmlToText(msg.body)
+        return buildString {
+            append("\n\n")
+            append("----- Messaggio originale -----\n")
+            append("Da: ${msg.contact}")
+            if (msg.address.isNotBlank()) append(" <${msg.address}>")
+            append("\n")
+            if (data.isNotBlank()) append("Data: $data\n")
+            append("Oggetto: ${msg.subject}\n")
+            if (msg.toRecipients.isNotBlank()) append("A: ${msg.toRecipients}\n")
+            append("\n")
+            append(testo)
+        }
+    }
+
+    private fun htmlToText(html: String): String = try {
+        androidx.core.text.HtmlCompat
+            .fromHtml(html, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT)
+            .toString()
+            .trim()
+    } catch (_: Throwable) {
+        html.replace(Regex("<[^>]+>"), " ").trim()
+    }
+
+    private fun splitAddresses(list: String): List<String> =
+        list.split(',').map { it.trim() }.filter { it.isNotBlank() }
 
     private fun showSenderSheet() {
         val msg = current ?: return

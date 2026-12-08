@@ -17,6 +17,7 @@ import com.niko.liberomail.data.NewsletterPolicyStore
 import com.niko.liberomail.data.RulesStore
 import com.niko.liberomail.databinding.ActivityNewslettersBinding
 import com.niko.liberomail.mail.MailClient
+import com.niko.liberomail.ui.ActionPanel
 import com.niko.liberomail.ui.NewslettersAdapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -285,43 +286,57 @@ class NewslettersActivity : AppCompatActivity() {
     // ---------- Decisione su cosa fare ----------
 
     private fun showActions(n: Newsletter) {
-        val options = mutableListOf<String>()
-        options.add("Tieni in arrivo")
-        options.add("Cestina sempre i prossimi messaggi")
-        if (n.canUnsubscribe) options.add("Disiscriviti")
-        options.add("Elimina le ${n.count} email già ricevute")
+        val actions = mutableListOf<ActionPanel.Action>()
 
-        AlertDialog.Builder(this)
-            .setTitle(n.displayName)
-            .setMessage("${n.address}\nCosa vuoi fare con questa mailing list?")
-            .setItems(options.toTypedArray()) { _, which ->
-                when (options[which]) {
-                    "Tieni in arrivo" -> {
-                        policies.setPolicy(n.address, NewsletterPolicyStore.Policy.KEEP)
-                        applyFilter()
-                    }
-                    "Cestina sempre i prossimi messaggi" -> {
-                        policies.setPolicy(n.address, NewsletterPolicyStore.Policy.TRASH)
-                        RulesStore(this).addRule(
-                            MailRule(
-                                id = "",
-                                sender = n.address,
-                                action = MailRule.Action.TRASH
-                            )
-                        )
-                        Toast.makeText(
-                            this,
-                            "I prossimi messaggi da ${n.address} andranno nel Cestino",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        applyFilter()
-                    }
-                    "Disiscriviti" -> confirmUnsubscribe(n)
-                    else -> confirmDelete(n)
-                }
-            }
-            .setNegativeButton("Annulla", null)
-            .show()
+        actions.add(ActionPanel.Action("Tieni in arrivo") {
+            policies.setPolicy(n.address, NewsletterPolicyStore.Policy.KEEP)
+            applyFilter()
+        })
+
+        actions.add(ActionPanel.Action("Cestina sempre i prossimi messaggi") {
+            policies.setPolicy(n.address, NewsletterPolicyStore.Policy.TRASH)
+            RulesStore(this).addRule(
+                MailRule(id = "", sender = n.address, action = MailRule.Action.TRASH)
+            )
+            Toast.makeText(
+                this,
+                "I prossimi messaggi da ${n.address} andranno nel Cestino",
+                Toast.LENGTH_LONG
+            ).show()
+            applyFilter()
+        })
+
+        actions.add(ActionPanel.Action("Copia indirizzo") {
+            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            cm.setPrimaryClip(
+                android.content.ClipData.newPlainText("Indirizzo email", n.address)
+            )
+            Toast.makeText(this, "Indirizzo copiato: ${n.address}", Toast.LENGTH_LONG).show()
+        })
+
+        if (n.canUnsubscribe) {
+            actions.add(ActionPanel.Action("Disiscriviti") { confirmUnsubscribe(n) })
+        }
+
+        actions.add(ActionPanel.Action("Elimina le ${n.count} email già ricevute") {
+            confirmDelete(n)
+        })
+
+        val stato = when (policies.policyFor(n.address)) {
+            NewsletterPolicyStore.Policy.UNDECIDED -> "Nessuna decisione presa"
+            NewsletterPolicyStore.Policy.KEEP -> "Impostato: tieni in arrivo"
+            NewsletterPolicyStore.Policy.TRASH -> "Impostato: cestina sempre"
+            NewsletterPolicyStore.Policy.UNSUBSCRIBED -> "Impostato: disiscritto"
+        }
+
+        ActionPanel.show(
+            context = this,
+            title = n.displayName,
+            subtitle = n.address,
+            state = stato,
+            actions = actions
+        )
     }
 
     private fun confirmDelete(n: Newsletter) {
