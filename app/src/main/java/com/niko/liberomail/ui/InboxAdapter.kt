@@ -6,7 +6,9 @@ import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
+import com.niko.liberomail.R
 import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.databinding.ItemEmailBinding
 
@@ -23,7 +25,6 @@ class InboxAdapter(
     fun submit(list: List<EmailMessage>) {
         items.clear()
         items.addAll(list)
-        // mantieni selezionati solo gli uid ancora presenti
         selected.retainAll(list.map { it.uid }.toSet())
         if (selected.isEmpty()) selectionMode = false
         notifyDataSetChanged()
@@ -68,8 +69,9 @@ class InboxAdapter(
         RecyclerView.ViewHolder(binding.root) {
 
         fun bind(item: EmailMessage) {
-            val contactLabel =
-                if (item.outgoing) "A: ${item.contact}" else item.contact
+            val ctx = binding.root.context
+            val contactLabel = if (item.outgoing) "A: ${item.contact}" else item.contact
+            val isSelected = selected.contains(item.uid)
 
             binding.tvContact.text = contactLabel
             binding.tvSubject.text = item.subject
@@ -79,16 +81,24 @@ class InboxAdapter(
                 )
             } else ""
 
-            val style = if (item.seen) Typeface.NORMAL else Typeface.BOLD
-            binding.tvContact.setTypeface(null, style)
-            binding.tvSubject.setTypeface(null, style)
-            binding.unreadDot.visibility =
-                if (item.seen) View.INVISIBLE else View.VISIBLE
-
-            val isSelected = selected.contains(item.uid)
-            binding.root.isActivated = isSelected
+            // Non letti: testo marcato, barra blu, sfondo bianco pieno.
+            // Letti: testo normale, nessuna barra, sfondo leggermente grigio.
+            if (item.seen) {
+                binding.tvContact.setTypeface(null, Typeface.NORMAL)
+                binding.tvSubject.setTypeface(null, Typeface.NORMAL)
+                binding.tvSubject.setTextColor(ContextCompat.getColor(ctx, R.color.subject_read))
+                binding.stripe.visibility = View.INVISIBLE
+                binding.card.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.row_read))
+            } else {
+                binding.tvContact.setTypeface(null, Typeface.BOLD)
+                binding.tvSubject.setTypeface(null, Typeface.BOLD)
+                binding.tvSubject.setTextColor(ContextCompat.getColor(ctx, R.color.subject_unread))
+                binding.stripe.visibility = View.VISIBLE
+                binding.card.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.row_unread))
+            }
 
             if (isSelected) {
+                binding.card.setCardBackgroundColor(ContextCompat.getColor(ctx, R.color.row_selected))
                 binding.avatar.text = "✓"
                 binding.avatar.backgroundTintList =
                     android.content.res.ColorStateList.valueOf(Color.parseColor("#0B57D0"))

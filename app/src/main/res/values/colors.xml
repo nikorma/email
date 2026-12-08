@@ -15,4 +15,10 @@
     <color name="chip_text">#FF2C3340</color>
     <color name="chip_text_selected">#FFFFFFFF</color>
     <color name="divider">#FFE3E7ED</color>
+
+    <!-- Lista messaggi -->
+    <color name="row_unread">#FFFFFFFF</color>
+    <color name="row_read">#FFF4F7FB</color>
+    <color name="subject_unread">#FF10203A</color>
+    <color name="subject_read">#FF6B7280</color>
 </resources>

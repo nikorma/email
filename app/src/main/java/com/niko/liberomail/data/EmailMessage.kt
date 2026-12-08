@@ -12,7 +12,8 @@ data class EmailMessage(
     val seen: Boolean,
     val outgoing: Boolean = false,
     val body: String = "",
-    val isHtml: Boolean = false
+    val isHtml: Boolean = false,
+    val sizeBytes: Int = -1
 ) : Serializable {
 
     /** Dominio del mittente/destinatario, es. "example.com". */

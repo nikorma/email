@@ -407,6 +407,102 @@ class MailClient(
         sendEmail(address, subject, "unsubscribe")
     }
 
+    /**
+     * Spazio occupato sulla casella, se il server lo espone (estensione IMAP QUOTA).
+     * Restituisce (usatoKB, limiteKB) oppure null.
+     */
+    fun getQuota(): Pair<Long, Long>? = withStore { store ->
+        try {
+            val imap = store as com.sun.mail.imap.IMAPStore
+            val quotas = imap.getQuota("INBOX") ?: imap.getQuota("")
+            for (q in quotas) {
+                val res = q.resources ?: continue
+                for (r in res) {
+                    if (r.name.equals("STORAGE", true)) {
+                        return@withStore r.usage to r.limit
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** I messaggi piu pesanti di una cartella, dal piu grande. */
+    fun fetchLargest(folderName: String, isSent: Boolean, top: Int = 50): List<EmailMessage> =
+        withStore { store ->
+            val folder = store.getFolder(folderName)
+            if (!folder.exists()) {
+                emptyList()
+            } else {
+                folder.open(Folder.READ_ONLY)
+                try {
+                    val messages = folder.messages
+                    if (messages.isEmpty()) {
+                        emptyList()
+                    } else {
+                        val fp = javax.mail.FetchProfile().apply {
+                            add(javax.mail.FetchProfile.Item.ENVELOPE)
+                            add(javax.mail.FetchProfile.Item.FLAGS)
+                            add(javax.mail.FetchProfile.Item.SIZE)
+                            add(javax.mail.UIDFolder.FetchProfileItem.UID)
+                        }
+                        folder.fetch(messages, fp)
+
+                        val uidFolder = folder as javax.mail.UIDFolder
+                        messages.mapNotNull { msg ->
+                            try {
+                                val size = msg.size
+                                EmailMessage(
+                                    uid = uidFolder.getUID(msg),
+                                    contact = if (isSent) formatRecipient(msg) else formatFrom(msg),
+                                    address = if (isSent) rawRecipient(msg) else fromRawAddress(msg),
+                                    subject = decode(msg.subject) ?: "(senza oggetto)",
+                                    dateMillis = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L,
+                                    seen = msg.isSet(Flags.Flag.SEEN),
+                                    outgoing = isSent,
+                                    sizeBytes = size
+                                )
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }.sortedByDescending { it.sizeBytes }.take(top)
+                    }
+                } finally {
+                    try { folder.close(false) } catch (_: Exception) {}
+                }
+            }
+        }
+
+    /** Somma delle dimensioni dei messaggi di una cartella, in byte. */
+    fun folderSizeBytes(folderName: String): Long = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) {
+            0L
+        } else {
+            folder.open(Folder.READ_ONLY)
+            try {
+                val messages = folder.messages
+                if (messages.isEmpty()) {
+                    0L
+                } else {
+                    val fp = javax.mail.FetchProfile().apply {
+                        add(javax.mail.FetchProfile.Item.SIZE)
+                    }
+                    folder.fetch(messages, fp)
+                    var total = 0L
+                    for (m in messages) {
+                        total += try { m.size.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                    }
+                    total
+                }
+            } finally {
+                try { folder.close(false) } catch (_: Exception) {}
+            }
+        }
+    }
+
     fun fetchNewerThan(
         sinceUid: Long,
         limit: Int = 30,

@@ -6,9 +6,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.animation.AnimationUtils
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -85,6 +87,7 @@ class InboxActivity : AppCompatActivity() {
         })
 
         updateTitle()
+        buildQuickActions() // pulsanti rapidi animati
         buildChips()        // mostra subito una barra provvisoria
         loadFolders()       // poi la riempie con le cartelle reali
     }
@@ -144,6 +147,98 @@ class InboxActivity : AppCompatActivity() {
         if (folders.size > quickFolders().size) {
             row.addView(makeChip("Altre cartelle…", false) { showFolderPicker() })
         }
+
+        row.layoutAnimation =
+            AnimationUtils.loadLayoutAnimation(this, R.anim.layout_anim_pop)
+        row.scheduleLayoutAnimation()
+    }
+
+    /** Pulsanti circolari animati: scrivi, newsletter, domini, spazio, regole. */
+    private fun buildQuickActions() {
+        val row = binding.quickRow
+        row.removeAllViews()
+
+        data class Action(val icon: Int, val label: String, val run: () -> Unit)
+
+        val actions = listOf(
+            Action(R.drawable.ic_newsletter, "Newsletter") {
+                startActivity(Intent(this, NewslettersActivity::class.java).apply {
+                    putExtra(NewslettersActivity.EXTRA_FOLDER, currentFolder.fullName)
+                    putExtra(NewslettersActivity.EXTRA_LIMIT, maxOf(currentLimit, 200))
+                })
+            },
+            Action(R.drawable.ic_storage, "Spazio") {
+                startActivity(Intent(this, StorageActivity::class.java).apply {
+                    putExtra(StorageActivity.EXTRA_FOLDER, currentFolder.fullName)
+                    putExtra(StorageActivity.EXTRA_IS_SENT, currentFolder.isSent)
+                })
+            },
+            Action(R.drawable.ic_domain, "Domini") {
+                startActivity(Intent(this, DomainsActivity::class.java).apply {
+                    putExtra(DomainsActivity.EXTRA_FOLDER, currentFolder.fullName)
+                    putExtra(DomainsActivity.EXTRA_IS_SENT, currentFolder.isSent)
+                    putExtra(DomainsActivity.EXTRA_LIMIT, maxOf(currentLimit, 200))
+                })
+            },
+            Action(R.drawable.ic_rule, "Regole") {
+                startActivity(Intent(this, RulesActivity::class.java))
+            },
+            Action(R.drawable.ic_sort, "Ordina") { showSortDialog() }
+        )
+
+        for (a in actions) row.addView(makeQuickAction(a.icon, a.label, a.run))
+
+        row.layoutAnimation =
+            AnimationUtils.loadLayoutAnimation(this, R.anim.layout_anim_pop)
+        row.scheduleLayoutAnimation()
+    }
+
+    private fun makeQuickAction(iconRes: Int, label: String, onClick: () -> Unit): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            isClickable = true
+            isFocusable = true
+            stateListAnimator = android.animation.AnimatorInflater.loadStateListAnimator(
+                context, R.animator.press_scale
+            )
+            setOnClickListener { onClick() }
+        }
+
+        val icon = ImageView(this).apply {
+            setImageResource(iconRes)
+            setBackgroundResource(R.drawable.quick_circle)
+            imageTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(context, R.color.white)
+            )
+            val p = dp(12)
+            setPadding(p, p, p, p)
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        }
+
+        val text = TextView(this).apply {
+            text = label
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.topMargin = dp(4)
+            layoutParams = lp
+        }
+
+        container.addView(icon)
+        container.addView(text)
+
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        lp.marginEnd = dp(14)
+        container.layoutParams = lp
+        return container
     }
 
     private fun makeChip(text: String, selected: Boolean, onClick: () -> Unit): TextView {
@@ -239,6 +334,12 @@ class InboxActivity : AppCompatActivity() {
                 base.sortedWith(compareBy<EmailMessage> { it.seen }.thenByDescending { it.dateMillis })
         }
         adapter.submit(sorted)
+        if (sorted.isNotEmpty()) {
+            binding.recycler.layoutAnimation = AnimationUtils.loadLayoutAnimation(
+                this, R.anim.layout_anim_cascade
+            )
+            binding.recycler.scheduleLayoutAnimation()
+        }
 
         binding.tvEmpty.text = when {
             onlyUnread && !currentFolder.isSent -> "Nessun messaggio non letto"
@@ -382,6 +483,13 @@ class InboxActivity : AppCompatActivity() {
             }
             R.id.action_contacts -> {
                 startActivity(Intent(this, RubricaActivity::class.java)); true
+            }
+            R.id.action_storage -> {
+                startActivity(Intent(this, StorageActivity::class.java).apply {
+                    putExtra(StorageActivity.EXTRA_FOLDER, currentFolder.fullName)
+                    putExtra(StorageActivity.EXTRA_IS_SENT, currentFolder.isSent)
+                })
+                true
             }
             R.id.action_diag -> { showDiagnostics(); true }
             R.id.action_logout -> { logout(); true }

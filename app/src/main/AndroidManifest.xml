@@ -53,6 +53,11 @@
             android:parentActivityName=".InboxActivity" />
 
         <activity
+            android:name=".StorageActivity"
+            android:exported="false"
+            android:parentActivityName=".InboxActivity" />
+
+        <activity
             android:name=".DomainsActivity"
             android:exported="false"
             android:parentActivityName=".InboxActivity" />
