@@ -146,7 +146,7 @@ class InboxActivity : AppCompatActivity() {
             this.text = text
             isSelected = selected
             setBackgroundResource(R.drawable.chip_bg)
-            setTextColor(ContextCompat.getColorStateList(context, R.color.chip_text))
+            setTextColor(ContextCompat.getColorStateList(context, R.color.chip_text_state))
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(9), dp(16), dp(9))
