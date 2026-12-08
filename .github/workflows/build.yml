@@ -23,6 +23,11 @@ jobs:
 
       - name: Installa Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Il pacchetto "tools" è stato ritirato da Google e ora fa fallire
+          # l'installazione: lasciamo la lista vuota e usiamo l'SDK già
+          # presente sul runner, installando il resto Gradle da sé.
+          packages: ''
 
       - name: Prepara Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
