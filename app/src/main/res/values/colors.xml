@@ -1,24 +1,29 @@
 <resources>
-    <color name="libero_blue">#0B57D0</color>
-    <color name="libero_blue_dark">#083C92</color>
-    <color name="white">#FFFFFFFF</color>
-    <color name="bg">#FFF1F4F9</color>
-    <color name="surface">#FFFFFFFF</color>
-    <color name="text_primary">#FF1A1C1E</color>
-    <color name="text_secondary">#FF5A5F66</color>
-    <color name="unread_dot">#0B57D0</color>
-    <color name="row_selected">#FFD7E7FF</color>
-    <color name="row_normal">#FFFFFFFF</color>
+    <!-- Palette calda: terracotta, ambra, crema -->
+    <color name="libero_blue">#FFC2542C</color>          <!-- primario (terracotta) -->
+    <color name="libero_blue_dark">#FF99401F</color>     <!-- primario scuro -->
+    <color name="accent_amber">#FFE0A23C</color>
+    <color name="accent_clay">#FFB5603F</color>
+    <color name="accent_olive">#FF7A8450</color>
 
-    <color name="chip_bg">#FFE4EAF4</color>
-    <color name="chip_bg_selected">#0B57D0</color>
-    <color name="chip_text">#FF2C3340</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="bg">#FFFDF6EF</color>                   <!-- crema -->
+    <color name="surface">#FFFFFBF7</color>
+    <color name="text_primary">#FF2A211B</color>
+    <color name="text_secondary">#FF7B6B60</color>
+    <color name="unread_dot">#FFC2542C</color>
+    <color name="row_selected">#FFF6DFCF</color>
+    <color name="row_normal">#FFFFFBF7</color>
+
+    <color name="chip_bg">#FFF3E3D6</color>
+    <color name="chip_bg_selected">#FFC2542C</color>
+    <color name="chip_text">#FF4A382E</color>
     <color name="chip_text_selected">#FFFFFFFF</color>
-    <color name="divider">#FFE3E7ED</color>
+    <color name="divider">#FFEDDFD3</color>
 
     <!-- Lista messaggi -->
     <color name="row_unread">#FFFFFFFF</color>
-    <color name="row_read">#FFF4F7FB</color>
-    <color name="subject_unread">#FF10203A</color>
-    <color name="subject_read">#FF6B7280</color>
+    <color name="row_read">#FFFAF2EA</color>
+    <color name="subject_unread">#FF32261E</color>
+    <color name="subject_read">#FF8A7A6E</color>
 </resources>

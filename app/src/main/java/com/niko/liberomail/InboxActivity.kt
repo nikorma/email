@@ -86,6 +86,9 @@ class InboxActivity : AppCompatActivity() {
             }
         })
 
+        binding.toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
+        binding.toolbar.setNavigationOnClickListener { goToHome() }
+
         updateTitle()
         buildQuickActions() // pulsanti rapidi animati
         buildChips()        // mostra subito una barra provvisoria
@@ -373,7 +376,8 @@ class InboxActivity : AppCompatActivity() {
             binding.fabCompose.hide()
         } else {
             updateTitle()
-            binding.toolbar.navigationIcon = null
+            binding.toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
+            binding.toolbar.setNavigationOnClickListener { goToHome() }
             binding.fabCompose.show()
         }
         invalidateOptionsMenu()
@@ -530,14 +534,28 @@ class InboxActivity : AppCompatActivity() {
     }
 
     private fun logout() {
-        MailCheckWorker.cancel(this)
         runCatching { client().disconnect() }
-        store.clear()
-        goToLogin()
+        val active = store.active
+        if (active != null && store.accounts().size > 1) {
+            // Con piu account esco solo da quello attivo
+            store.removeAccount(active.id)
+            goToHome()
+        } else {
+            MailCheckWorker.cancel(this)
+            store.clear()
+            goToLogin()
+        }
     }
 
     private fun goToLogin() {
         startActivity(Intent(this, LoginActivity::class.java))
+        finish()
+    }
+
+    private fun goToHome() {
+        startActivity(Intent(this, HomeActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP
+        })
         finish()
     }
 }

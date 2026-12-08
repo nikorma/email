@@ -1,0 +1,242 @@
+package com.niko.liberomail
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.view.animation.AnimationUtils
+import android.widget.GridLayout
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import com.niko.liberomail.data.CredentialStore
+import com.niko.liberomail.databinding.ActivityHomeBinding
+import com.niko.liberomail.databinding.ItemHomeTileBinding
+import com.niko.liberomail.mail.MailClient
+import com.niko.liberomail.work.MailCheckWorker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Schermata iniziale: solo i pulsanti grandi del menu, con l'account
+ * attivo in alto e la possibilità di passare da un account all'altro.
+ */
+class HomeActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityHomeBinding
+    private lateinit var store: CredentialStore
+
+    private val addAccountLauncher =
+        registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+        ) { refreshAccount(); buildTiles(animate = false); loadUnread() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = CredentialStore(this)
+
+        if (!store.isLoggedIn) {
+            startActivity(Intent(this, LoginActivity::class.java))
+            finish()
+            return
+        }
+
+        binding = ActivityHomeBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        binding.accountBar.setOnClickListener { showAccountMenu() }
+        binding.tvSwitch.setOnClickListener { showAccountMenu() }
+
+        MailCheckWorker.schedule(this)
+
+        refreshAccount()
+        buildTiles(animate = true)
+        loadUnread()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::binding.isInitialized) {
+            refreshAccount()
+            loadUnread()
+        }
+    }
+
+    private fun refreshAccount() {
+        val a = store.active ?: return
+        binding.tvAccount.text = a.email
+        binding.accountAvatar.text = a.initial
+        val n = store.accounts().size
+        binding.tvAccountHint.text =
+            if (n > 1) "$n account configurati · tocca per cambiare"
+            else "Tocca per aggiungere un altro account"
+    }
+
+    // ---------- Riquadri del menu ----------
+
+    private data class Tile(
+        val icon: Int,
+        val label: String,
+        val color: Int,
+        val run: () -> Unit
+    )
+
+    private fun tiles(): List<Tile> = listOf(
+        Tile(R.drawable.ic_inbox_big, "Posta", R.color.libero_blue) {
+            startActivity(Intent(this, InboxActivity::class.java))
+        },
+        Tile(R.drawable.ic_edit, "Scrivi", R.color.accent_clay) {
+            startActivity(Intent(this, ComposeActivity::class.java))
+        },
+        Tile(R.drawable.ic_newsletter, "Newsletter", R.color.accent_amber) {
+            startActivity(Intent(this, NewslettersActivity::class.java))
+        },
+        Tile(R.drawable.ic_storage, "Spazio", R.color.accent_olive) {
+            startActivity(Intent(this, StorageActivity::class.java))
+        },
+        Tile(R.drawable.ic_domain, "Domini", R.color.libero_blue_dark) {
+            startActivity(Intent(this, DomainsActivity::class.java))
+        },
+        Tile(R.drawable.ic_rule, "Regole", R.color.accent_clay) {
+            startActivity(Intent(this, RulesActivity::class.java))
+        },
+        Tile(R.drawable.ic_contacts, "Rubrica", R.color.accent_amber) {
+            startActivity(Intent(this, RubricaActivity::class.java))
+        },
+        Tile(R.drawable.ic_account, "Account", R.color.accent_olive) {
+            showAccountMenu()
+        }
+    )
+
+    private fun buildTiles(animate: Boolean) {
+        val grid = binding.menuGrid
+        grid.removeAllViews()
+        grid.columnCount = 2
+
+        val spacing = dp(10)
+        val tileHeight = dp(140)
+
+        for (t in tiles()) {
+            val tile = ItemHomeTileBinding.inflate(layoutInflater, grid, false)
+            tile.tileLabel.text = t.label
+            tile.tileIcon.setImageResource(t.icon)
+            tile.tileIcon.backgroundTintList =
+                androidx.core.content.ContextCompat.getColorStateList(this, t.color)
+            tile.tileCard.setOnClickListener { t.run() }
+            tile.tileCard.stateListAnimator =
+                android.animation.AnimatorInflater.loadStateListAnimator(
+                    this, R.animator.press_scale
+                )
+
+            val lp = GridLayout.LayoutParams().apply {
+                width = 0
+                height = tileHeight
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1, 1f)
+                setMargins(spacing, spacing, spacing, spacing)
+            }
+            tile.root.layoutParams = lp
+            tile.root.tag = t.label
+            grid.addView(tile.root)
+        }
+
+        if (animate) {
+            grid.layoutAnimation =
+                AnimationUtils.loadLayoutAnimation(this, R.anim.layout_anim_cascade)
+            grid.scheduleLayoutAnimation()
+        }
+    }
+
+    /** Mostra sul riquadro "Posta" quante email ci sono da leggere. */
+    private fun loadUnread() {
+        lifecycleScope.launch {
+            val count = runCatching {
+                withContext(Dispatchers.IO) {
+                    MailClient(
+                        store.imapHost, store.imapPort, store.email, store.password,
+                        store.smtpHost, store.smtpPort
+                    ).listFolders().firstOrNull { it.isInbox }?.unread ?: -1
+                }
+            }.getOrDefault(-1)
+
+            if (count < 0) return@launch
+            val card = binding.menuGrid.findViewWithTag<View>("Posta") ?: return@launch
+            val badge = card.findViewById<android.widget.TextView>(R.id.tileBadge)
+            badge.text = when (count) {
+                0 -> "nessuna da leggere"
+                1 -> "1 da leggere"
+                else -> "$count da leggere"
+            }
+            badge.visibility = View.VISIBLE
+        }
+    }
+
+    // ---------- Account ----------
+
+    private fun showAccountMenu() {
+        val list = store.accounts()
+        val labels = list.map {
+            if (it.id == store.active?.id) "● ${it.email}" else "○ ${it.email}"
+        }.toMutableList()
+        labels.add("+ Aggiungi un account")
+        if (list.size > 1) labels.add("Rimuovi l'account attivo")
+
+        AlertDialog.Builder(this)
+            .setTitle("Account")
+            .setItems(labels.toTypedArray()) { _, which ->
+                when {
+                    which < list.size -> switchTo(list[which].id)
+                    labels[which].startsWith("+") -> addAccount()
+                    else -> confirmRemoveActive()
+                }
+            }
+            .setNegativeButton("Chiudi", null)
+            .show()
+    }
+
+    private fun switchTo(id: String) {
+        if (id == store.active?.id) return
+        // chiude la connessione del vecchio account
+        runCatching {
+            MailClient(
+                store.imapHost, store.imapPort, store.email, store.password,
+                store.smtpHost, store.smtpPort
+            ).disconnect()
+        }
+        store.setActive(id)
+        refreshAccount()
+        loadUnread()
+    }
+
+    private fun addAccount() {
+        addAccountLauncher.launch(Intent(this, LoginActivity::class.java).apply {
+            putExtra(LoginActivity.EXTRA_ADD_ACCOUNT, true)
+        })
+    }
+
+    private fun confirmRemoveActive() {
+        val a = store.active ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Rimuovere ${a.email}?")
+            .setMessage("L'account verrà tolto dall'app. I messaggi sul server non vengono toccati.")
+            .setPositiveButton("Rimuovi") { _, _ ->
+                runCatching {
+                    MailClient(
+                        store.imapHost, store.imapPort, store.email, store.password,
+                        store.smtpHost, store.smtpPort
+                    ).disconnect()
+                }
+                store.removeAccount(a.id)
+                if (!store.isLoggedIn) {
+                    startActivity(Intent(this, LoginActivity::class.java))
+                    finish()
+                } else {
+                    refreshAccount()
+                    loadUnread()
+                }
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+}

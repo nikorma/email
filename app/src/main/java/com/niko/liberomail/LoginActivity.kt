@@ -21,6 +21,7 @@ class LoginActivity : AppCompatActivity() {
 
     private var selectedProvider: Provider = Provider.LIBERO
     private var providerChosenByUser = false
+    private var addMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,7 +29,12 @@ class LoginActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         store = CredentialStore(this)
-        if (store.isLoggedIn) { goToInbox(); return }
+        addMode = intent.getBooleanExtra(EXTRA_ADD_ACCOUNT, false)
+        if (!addMode && store.isLoggedIn) { goToHome(); return }
+        if (addMode) {
+            binding.btnLogin.text = "Aggiungi account"
+            binding.etEmail.setText("")
+        }
 
         applyProvider(Provider.LIBERO)
 
@@ -119,13 +125,20 @@ class LoginActivity : AppCompatActivity() {
             setLoading(false)
 
             result.onSuccess {
-                store.email = email
-                store.password = password
-                store.imapHost = imapHost
-                store.imapPort = imapPort
-                store.smtpHost = smtpHost.ifBlank { CredentialStore.DEFAULT_SMTP_HOST }
-                store.smtpPort = smtpPort
-                goToInbox()
+                store.addOrUpdateAccount(
+                    email = email,
+                    password = password,
+                    imapHost = imapHost,
+                    imapPort = imapPort,
+                    smtpHost = smtpHost.ifBlank { CredentialStore.DEFAULT_SMTP_HOST },
+                    smtpPort = smtpPort
+                )
+                if (addMode) {
+                    setResult(RESULT_OK)
+                    finish()
+                } else {
+                    goToHome()
+                }
             }.onFailure { e ->
                 val extra = selectedProvider.note?.let { "\n\n$it" } ?: ""
                 showError("Accesso non riuscito: ${e.message ?: "verifica i dati"}$extra")
@@ -133,8 +146,8 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun goToInbox() {
-        startActivity(Intent(this, InboxActivity::class.java))
+    private fun goToHome() {
+        startActivity(Intent(this, HomeActivity::class.java))
         finish()
     }
 
@@ -146,5 +159,10 @@ class LoginActivity : AppCompatActivity() {
     private fun showError(msg: String) {
         binding.tvError.text = msg
         binding.tvError.visibility = View.VISIBLE
+    }
+
+    companion object {
+        /** Avvia la schermata per aggiungere un account senza uscire dagli altri. */
+        const val EXTRA_ADD_ACCOUNT = "extra_add_account"
     }
 }
