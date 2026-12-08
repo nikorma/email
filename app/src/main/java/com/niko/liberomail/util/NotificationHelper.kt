@@ -61,4 +61,40 @@ object NotificationHelper {
             // permesso notifiche non concesso: ignora silenziosamente
         }
     }
+
+    /** Avvisa che e' arrivata posta da una mailing list su cui non hai ancora deciso. */
+    fun notifyNewMailingList(context: Context, name: String, address: String) {
+        ensureChannel(context)
+
+        val intent = Intent(context, com.niko.liberomail.NewslettersActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            putExtra(com.niko.liberomail.NewslettersActivity.EXTRA_ONLY_UNDECIDED, true)
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            address.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mail)
+            .setContentTitle("Nuova mailing list: " + name)
+            .setContentText("Tocca per decidere cosa farne")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    address + "\nPuoi tenerla, cestinarla sempre o disiscriverti."
+                )
+            )
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pending)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context)
+                .notify("mailinglist".hashCode() + address.hashCode(), notification)
+        } catch (_: SecurityException) {
+        }
+    }
 }

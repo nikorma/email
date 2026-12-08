@@ -9,14 +9,16 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.niko.liberomail.data.CredentialStore
-import com.niko.liberomail.data.RulesStore
+import com.niko.liberomail.data.ForwardLog
+import com.niko.liberomail.data.NewsletterPolicyStore
+import com.niko.liberomail.data.Rules
 import com.niko.liberomail.mail.MailClient
 import com.niko.liberomail.util.NotificationHelper
 import java.util.concurrent.TimeUnit
 
 /**
- * Controlla periodicamente la presenza di nuove email e invia una notifica
- * per ognuna. WorkManager garantisce un intervallo minimo di 15 minuti.
+ * Controlla periodicamente la posta: applica le regole (cestino, inoltro),
+ * notifica i nuovi messaggi e segnala le mailing list mai viste prima.
  */
 class MailCheckWorker(
     context: Context,
@@ -32,16 +34,23 @@ class MailCheckWorker(
                 host = store.imapHost,
                 port = store.imapPort,
                 user = store.email,
-                password = store.password
+                password = store.password,
+                smtpHost = store.smtpHost,
+                smtpPort = store.smtpPort
             )
 
+            val log = ForwardLog(applicationContext)
+            val account = store.email
+            client.alreadyForwarded = { uid -> log.wasForwarded(account, uid) }
+            client.onForwarded = { uid -> log.markForwarded(account, uid) }
+
             val lastUid = store.lastNotifiedUid
-            val rules = RulesStore(applicationContext).getRules()
+            val rules = Rules.effective(applicationContext)
             val newer = client.fetchNewerThan(lastUid, limit = 30, rules = rules)
 
             if (newer.isNotEmpty()) {
-                // Alla prima esecuzione (lastUid == 0) impostiamo solo la baseline,
-                // senza inondare l'utente di notifiche per la posta già esistente.
+                // Alla prima esecuzione impostiamo solo il riferimento, senza
+                // notificare la posta già presente.
                 if (lastUid != 0L) {
                     newer.filter { !it.seen }.forEach { msg ->
                         NotificationHelper.notifyNewEmail(applicationContext, msg)
@@ -49,10 +58,30 @@ class MailCheckWorker(
                 }
                 store.lastNotifiedUid = newer.maxOf { it.uid }
             }
+
+            notifyNewMailingLists(client)
+
             Result.success()
         } catch (_: Exception) {
-            // Errore di rete/temporaneo: riprova al prossimo ciclo
             Result.retry()
+        }
+    }
+
+    /** Avvisa quando arriva posta da una mailing list su cui non hai ancora deciso. */
+    private fun notifyNewMailingLists(client: MailClient) {
+        try {
+            val policies = NewsletterPolicyStore(applicationContext)
+            val found = client.scanNewsletters("INBOX", limit = 40)
+            for (n in found) {
+                if (policies.isDecided(n.address)) continue
+                if (policies.isAnnounced(n.address)) continue
+                NotificationHelper.notifyNewMailingList(
+                    applicationContext, n.displayName, n.address
+                )
+                policies.markAnnounced(n.address)
+            }
+        } catch (_: Exception) {
+            // la segnalazione è un extra: un errore qui non deve far fallire il controllo
         }
     }
 

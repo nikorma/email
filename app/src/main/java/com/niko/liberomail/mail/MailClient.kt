@@ -166,7 +166,10 @@ class MailClient(
 
                         if (applyRules) {
                             val address = fromRawAddress(msg)
-                            if (rules.any { it.matches(display, address, subject) }) {
+                            val ruleUid = uidFolder.getUID(msg)
+                            val outcome =
+                                runRules(msg, rules, display, address, subject, ruleUid)
+                            if (outcome == RuleOutcome.TRASH) {
                                 toTrash.add(msg)
                                 continue
                             }
@@ -500,6 +503,121 @@ class MailClient(
             } finally {
                 try { folder.close(false) } catch (_: Exception) {}
             }
+        }
+    }
+
+    enum class RuleOutcome { NONE, TRASH }
+
+    /** Richiamato dopo un inoltro riuscito, per non ripeterlo. */
+    var onForwarded: ((Long) -> Unit)? = null
+
+    /** Vero se il messaggio e' gia' stato inoltrato in passato. */
+    var alreadyForwarded: ((Long) -> Boolean)? = null
+
+    private fun runRules(
+        msg: Message,
+        rules: List<MailRule>,
+        display: String,
+        address: String,
+        subject: String,
+        uid: Long
+    ): RuleOutcome {
+        var bodyText: String? = null
+        fun bodyOnDemand(): String {
+            if (bodyText == null) {
+                bodyText = try { findBody(msg).first } catch (_: Exception) { "" }
+            }
+            return bodyText ?: ""
+        }
+
+        var outcome = RuleOutcome.NONE
+        for (rule in rules) {
+            val matched = if (rule.needsBody) {
+                // Prima le condizioni leggere: il corpo si scarica solo se servono
+                val light = MailRule(id = rule.id, sender = rule.sender, subject = rule.subject)
+                if (light.hasConditions && !light.matches(display, address, subject)) continue
+                rule.matches(display, address, subject, bodyOnDemand())
+            } else {
+                rule.matches(display, address, subject)
+            }
+            if (!matched) continue
+
+            when (rule.action) {
+                MailRule.Action.TRASH -> outcome = RuleOutcome.TRASH
+                MailRule.Action.MARK_READ ->
+                    try { msg.setFlag(Flags.Flag.SEEN, true) } catch (_: Exception) {}
+                MailRule.Action.FORWARD -> {
+                    if (rule.forwardTo.isNotBlank() && alreadyForwarded?.invoke(uid) != true) {
+                        val ok = try {
+                            forwardMessage(msg, rule.forwardTo)
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (ok) onForwarded?.invoke(uid)
+                    }
+                }
+            }
+        }
+        return outcome
+    }
+
+    /** Inoltra un messaggio allegando l'originale, cosi non si perde nulla. */
+    fun forwardMessage(original: Message, to: String): Boolean {
+        val useSsl = smtpPort == 465
+        val props = Properties().apply {
+            if (useSsl) {
+                put("mail.transport.protocol", "smtps")
+                put("mail.smtps.host", smtpHost)
+                put("mail.smtps.port", smtpPort.toString())
+                put("mail.smtps.auth", "true")
+                put("mail.smtps.ssl.enable", "true")
+                put("mail.smtps.ssl.protocols", "TLSv1.2 TLSv1.3")
+                put("mail.smtps.connectiontimeout", "30000")
+                put("mail.smtps.timeout", "30000")
+            } else {
+                put("mail.transport.protocol", "smtp")
+                put("mail.smtp.host", smtpHost)
+                put("mail.smtp.port", smtpPort.toString())
+                put("mail.smtp.auth", "true")
+                put("mail.smtp.starttls.enable", "true")
+                put("mail.smtp.ssl.protocols", "TLSv1.2 TLSv1.3")
+                put("mail.smtp.connectiontimeout", "30000")
+                put("mail.smtp.timeout", "30000")
+            }
+        }
+        val session = Session.getInstance(props)
+        val fwd = MimeMessage(session)
+        fwd.setFrom(InternetAddress(user))
+        fwd.setRecipients(Message.RecipientType.TO, InternetAddress.parse(to, false))
+        val subj = decode(original.subject) ?: "(senza oggetto)"
+        fwd.subject = MimeUtility.encodeText("Fwd: " + subj, "UTF-8", null)
+        fwd.sentDate = Date()
+
+        val multipart = javax.mail.internet.MimeMultipart()
+
+        val intro = javax.mail.internet.MimeBodyPart()
+        val from = try { formatFrom(original) } catch (_: Exception) { "" }
+        intro.setText(
+            "Messaggio inoltrato automaticamente dall'app.\n\n" +
+                "Da: " + from + "\nOggetto: " + subj + "\n",
+            "UTF-8"
+        )
+        multipart.addBodyPart(intro)
+
+        val attached = javax.mail.internet.MimeBodyPart()
+        attached.setContent(original, "message/rfc822")
+        attached.fileName = "messaggio-originale.eml"
+        multipart.addBodyPart(attached)
+
+        fwd.setContent(multipart)
+
+        val transport = session.getTransport(if (useSsl) "smtps" else "smtp")
+        return try {
+            transport.connect(smtpHost, smtpPort, user, password)
+            transport.sendMessage(fwd, fwd.allRecipients)
+            true
+        } finally {
+            try { transport.close() } catch (_: Exception) {}
         }
     }
 

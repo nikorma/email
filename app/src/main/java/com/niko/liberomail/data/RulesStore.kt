@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** Salva le regole di filtro in SharedPreferences (formato JSON). */
+/** Salva le regole in SharedPreferences (formato JSON). */
 class RulesStore(context: Context) {
 
     private val prefs =
@@ -17,13 +17,26 @@ class RulesStore(context: Context) {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.getJSONObject(i)
-                val field = runCatching {
-                    MailRule.Field.valueOf(o.getString("field"))
-                }.getOrNull() ?: return@mapNotNull null
+                // Formato vecchio: {field: SENDER|SUBJECT, value: "..."}
+                if (o.has("field")) {
+                    val field = o.optString("field")
+                    val value = o.optString("value")
+                    return@mapNotNull MailRule(
+                        id = o.optString("id", UUID.randomUUID().toString()),
+                        sender = if (field == "SENDER") value else "",
+                        subject = if (field == "SUBJECT") value else "",
+                        action = MailRule.Action.TRASH
+                    )
+                }
                 MailRule(
                     id = o.optString("id", UUID.randomUUID().toString()),
-                    field = field,
-                    value = o.getString("value")
+                    sender = o.optString("sender", ""),
+                    subject = o.optString("subject", ""),
+                    body = o.optString("body", ""),
+                    action = runCatching {
+                        MailRule.Action.valueOf(o.optString("action", "TRASH"))
+                    }.getOrDefault(MailRule.Action.TRASH),
+                    forwardTo = o.optString("forwardTo", "")
                 )
             }
         } catch (e: Exception) {
@@ -31,12 +44,16 @@ class RulesStore(context: Context) {
         }
     }
 
-    fun addRule(field: MailRule.Field, value: String) {
-        val clean = value.trim()
-        if (clean.isEmpty()) return
+    fun addRule(rule: MailRule) {
         val list = getRules().toMutableList()
-        list.add(MailRule(UUID.randomUUID().toString(), field, clean))
+        list.add(rule.copy(id = UUID.randomUUID().toString()))
         save(list)
+    }
+
+    /** Scorciatoia usata dalle altre schermate: cestina tutto da un mittente. */
+    fun addTrashSender(sender: String) {
+        if (sender.isBlank()) return
+        addRule(MailRule(id = "", sender = sender.trim(), action = MailRule.Action.TRASH))
     }
 
     fun removeRule(id: String) {
@@ -48,8 +65,11 @@ class RulesStore(context: Context) {
         list.forEach { r ->
             arr.put(JSONObject().apply {
                 put("id", r.id)
-                put("field", r.field.name)
-                put("value", r.value)
+                put("sender", r.sender)
+                put("subject", r.subject)
+                put("body", r.body)
+                put("action", r.action.name)
+                put("forwardTo", r.forwardTo)
             })
         }
         prefs.edit().putString(KEY, arr.toString()).apply()

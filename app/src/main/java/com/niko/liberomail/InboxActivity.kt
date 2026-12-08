@@ -23,7 +23,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.niko.liberomail.data.CredentialStore
 import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.data.MailFolder
-import com.niko.liberomail.data.RulesStore
+import com.niko.liberomail.data.ForwardLog
+import com.niko.liberomail.data.Rules
 import com.niko.liberomail.data.SortOrder
 import com.niko.liberomail.databinding.ActivityInboxBinding
 import com.niko.liberomail.mail.MailClient
@@ -51,9 +52,15 @@ class InboxActivity : AppCompatActivity() {
     private val notifPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    private fun client() =
-        MailClient(store.imapHost, store.imapPort, store.email, store.password,
+    private fun client(): MailClient {
+        val c = MailClient(store.imapHost, store.imapPort, store.email, store.password,
             store.smtpHost, store.smtpPort)
+        val log = ForwardLog(this)
+        val account = store.email
+        c.alreadyForwarded = { uid -> log.wasForwarded(account, uid) }
+        c.onForwarded = { uid -> log.markForwarded(account, uid) }
+        return c
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -300,7 +307,7 @@ class InboxActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val rules = RulesStore(this@InboxActivity).getRules()
+                    val rules = Rules.effective(this@InboxActivity)
                     client().fetchMessages(
                         currentFolder.fullName, currentFolder.isSent,
                         limit = currentLimit, rules = rules

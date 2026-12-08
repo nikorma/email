@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.niko.liberomail.data.CredentialStore
 import com.niko.liberomail.data.MailRule
 import com.niko.liberomail.data.Newsletter
+import com.niko.liberomail.data.NewsletterPolicyStore
 import com.niko.liberomail.data.RulesStore
 import com.niko.liberomail.databinding.ActivityNewslettersBinding
 import com.niko.liberomail.mail.MailClient
@@ -22,17 +23,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Elenca le newsletter trovate in casella (mittenti con intestazione
- * List-Unsubscribe) e permette di disiscriversi, eliminare e creare regole.
+ * Mailing list trovate in casella: disiscrizione (anche multipla),
+ * eliminazione dei messaggi e decisione su cosa fare in futuro.
  */
 class NewslettersActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityNewslettersBinding
     private lateinit var store: CredentialStore
+    private lateinit var policies: NewsletterPolicyStore
     private lateinit var adapter: NewslettersAdapter
 
     private var folderName: String = "INBOX"
     private var limit: Int = 200
+    private var onlyUndecided = false
+    private var all: List<Newsletter> = emptyList()
 
     private fun client() = MailClient(
         store.imapHost, store.imapPort, store.email, store.password,
@@ -48,12 +52,16 @@ class NewslettersActivity : AppCompatActivity() {
         supportActionBar?.title = "Newsletter"
 
         store = CredentialStore(this)
+        policies = NewsletterPolicyStore(this)
         folderName = intent.getStringExtra(EXTRA_FOLDER) ?: "INBOX"
         limit = intent.getIntExtra(EXTRA_LIMIT, 200)
+        onlyUndecided = intent.getBooleanExtra(EXTRA_ONLY_UNDECIDED, false)
 
         adapter = NewslettersAdapter(
+            policyOf = { addr -> policies.policyFor(addr) },
             onUnsubscribe = { n -> confirmUnsubscribe(n) },
-            onMore = { n -> showActions(n) }
+            onMore = { n -> showActions(n) },
+            onSelectionChanged = { count -> updateSelectionBar(count) }
         )
         binding.recycler.layoutManager = LinearLayoutManager(this)
         binding.recycler.addItemDecoration(
@@ -61,10 +69,30 @@ class NewslettersActivity : AppCompatActivity() {
         )
         binding.recycler.adapter = adapter
 
+        binding.btnSelectAll.setOnClickListener { adapter.selectAllUnsubscribable() }
+        binding.btnUnsubSelected.setOnClickListener { unsubscribeSelected() }
+        binding.btnFilterUndecided.setOnClickListener {
+            onlyUndecided = !onlyUndecided
+            updateFilterButton()
+            applyFilter()
+        }
+        updateFilterButton()
+
         load()
     }
 
     override fun onSupportNavigateUp(): Boolean { finish(); return true }
+
+    private fun updateFilterButton() {
+        binding.btnFilterUndecided.text =
+            if (onlyUndecided) "Mostra tutte" else "Mostra solo da decidere"
+    }
+
+    private fun updateSelectionBar(count: Int) {
+        binding.selectionBar.visibility = if (count > 0) View.VISIBLE else View.GONE
+        binding.btnUnsubSelected.text =
+            if (count > 0) "Disiscrivi ($count)" else "Disiscrivi"
+    }
 
     private fun load() {
         binding.progress.visibility = View.VISIBLE
@@ -76,12 +104,8 @@ class NewslettersActivity : AppCompatActivity() {
             binding.progress.visibility = View.GONE
 
             result.onSuccess { list ->
-                adapter.submit(list)
-                val totalMsg = list.sumOf { it.count }
-                binding.tvSummary.text =
-                    "${list.size} newsletter · $totalMsg messaggi in casella"
-                binding.tvEmpty.text = "Nessuna newsletter trovata"
-                binding.tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+                all = list
+                applyFilter()
             }.onFailure { e ->
                 binding.tvEmpty.text = "Errore: ${e.message ?: ""}"
                 binding.tvEmpty.visibility = View.VISIBLE
@@ -89,15 +113,28 @@ class NewslettersActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyFilter() {
+        val shown = if (onlyUndecided) all.filter { !policies.isDecided(it.address) } else all
+        adapter.submit(shown)
+
+        val undecided = all.count { !policies.isDecided(it.address) }
+        binding.tvSummary.text =
+            "${all.size} mailing list · $undecided da decidere"
+        binding.tvEmpty.text =
+            if (onlyUndecided) "Nessuna mailing list da decidere"
+            else "Nessuna mailing list trovata"
+        binding.tvEmpty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    // ---------- Disiscrizione ----------
+
     private fun confirmUnsubscribe(n: Newsletter) {
         if (!n.canUnsubscribe) return
-
         val how = when {
             n.oneClick -> "La disiscrizione verrà inviata direttamente al mittente."
             n.unsubscribeUrl != null -> "Verrà aperta la pagina di disiscrizione del mittente."
             else -> "Verrà inviata un'email di disiscrizione al mittente."
         }
-
         AlertDialog.Builder(this)
             .setTitle("Disiscriversi da ${n.displayName}?")
             .setMessage(how)
@@ -109,7 +146,6 @@ class NewslettersActivity : AppCompatActivity() {
     private fun doUnsubscribe(n: Newsletter) {
         val url = n.unsubscribeUrl
 
-        // 1) Un clic: POST diretta, senza uscire dall'app
         if (n.oneClick && url != null) {
             binding.progress.visibility = View.VISIBLE
             lifecycleScope.launch {
@@ -117,26 +153,22 @@ class NewslettersActivity : AppCompatActivity() {
                     withContext(Dispatchers.IO) { client().unsubscribeOneClick(url) }
                 }.getOrDefault(false)
                 binding.progress.visibility = View.GONE
-
                 if (ok) {
-                    adapter.markDone(n.address)
+                    markUnsubscribed(n)
                     afterUnsubscribe(n)
                 } else {
-                    // ripiego: apriamo la pagina nel browser
                     openUnsubPage(n)
                 }
             }
             return
         }
 
-        // 2) Link web: apriamo la pagina del mittente
         if (url != null) {
             openUnsubPage(n)
-            adapter.markDone(n.address)
+            markUnsubscribed(n)
             return
         }
 
-        // 3) Solo email: inviamo il messaggio di disiscrizione
         val mailto = n.unsubscribeMailto ?: return
         binding.progress.visibility = View.VISIBLE
         lifecycleScope.launch {
@@ -145,7 +177,7 @@ class NewslettersActivity : AppCompatActivity() {
             }
             binding.progress.visibility = View.GONE
             result.onSuccess {
-                adapter.markDone(n.address)
+                markUnsubscribed(n)
                 afterUnsubscribe(n)
             }.onFailure { e ->
                 AlertDialog.Builder(this@NewslettersActivity)
@@ -153,6 +185,83 @@ class NewslettersActivity : AppCompatActivity() {
                     .setPositiveButton("OK", null).show()
             }
         }
+    }
+
+    /** Disiscrizione in blocco delle liste spuntate. */
+    private fun unsubscribeSelected() {
+        val list = adapter.selectedItems().filter { it.canUnsubscribe }
+        if (list.isEmpty()) return
+
+        val oneClick = list.count { it.oneClick }
+        val others = list.size - oneClick
+
+        AlertDialog.Builder(this)
+            .setTitle("Disiscriversi da ${list.size} liste?")
+            .setMessage(
+                buildString {
+                    if (oneClick > 0) append("$oneClick con invio diretto.\n")
+                    if (others > 0) append("$others richiedono una pagina web o un'email: " +
+                        "verranno gestite una alla volta.\n")
+                }
+            )
+            .setPositiveButton("Procedi") { _, _ -> runBulkUnsubscribe(list) }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    private fun runBulkUnsubscribe(list: List<Newsletter>) {
+        binding.progress.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            var done = 0
+            val pending = mutableListOf<Newsletter>()
+
+            for (n in list) {
+                val url = n.unsubscribeUrl
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        when {
+                            n.oneClick && url != null -> client().unsubscribeOneClick(url)
+                            n.unsubscribeMailto != null -> {
+                                client().unsubscribeByMail(n.unsubscribeMailto); true
+                            }
+                            else -> false
+                        }
+                    }.getOrDefault(false)
+                }
+                if (ok) {
+                    done++
+                    markUnsubscribed(n)
+                } else {
+                    pending.add(n)
+                }
+            }
+            binding.progress.visibility = View.GONE
+            adapter.clearSelection()
+            applyFilter()
+
+            val msg = buildString {
+                append("Disiscrizioni inviate: $done.")
+                if (pending.isNotEmpty()) {
+                    append("\n\n${pending.size} richiedono la pagina del mittente. ")
+                    append("Vuoi aprirle ora una dopo l'altra?")
+                }
+            }
+            val b = AlertDialog.Builder(this@NewslettersActivity)
+                .setTitle("Fatto")
+                .setMessage(msg)
+            if (pending.isNotEmpty()) {
+                b.setPositiveButton("Apri") { _, _ -> pending.forEach { openUnsubPage(it) } }
+                b.setNegativeButton("No", null)
+            } else {
+                b.setPositiveButton("OK", null)
+            }
+            b.show()
+        }
+    }
+
+    private fun markUnsubscribed(n: Newsletter) {
+        policies.setPolicy(n.address, NewsletterPolicyStore.Policy.UNSUBSCRIBED)
+        adapter.markDone(n.address)
     }
 
     private fun openUnsubPage(n: Newsletter) {
@@ -164,30 +273,51 @@ class NewslettersActivity : AppCompatActivity() {
         }
     }
 
-    /** Dopo la disiscrizione propone di ripulire la casella. */
     private fun afterUnsubscribe(n: Newsletter) {
         AlertDialog.Builder(this)
             .setTitle("Disiscrizione inviata")
             .setMessage("Vuoi anche eliminare le ${n.count} email già ricevute da ${n.displayName}?")
             .setPositiveButton("Elimina") { _, _ -> deleteAll(n) }
-            .setNegativeButton("No, grazie", null)
+            .setNegativeButton("No, grazie") { _, _ -> applyFilter() }
             .show()
     }
 
+    // ---------- Decisione su cosa fare ----------
+
     private fun showActions(n: Newsletter) {
         val options = mutableListOf<String>()
+        options.add("Tieni in arrivo")
+        options.add("Cestina sempre i prossimi messaggi")
         if (n.canUnsubscribe) options.add("Disiscriviti")
-        options.add("Elimina le ${n.count} email")
-        options.add("Crea regola: cestina i prossimi messaggi")
+        options.add("Elimina le ${n.count} email già ricevute")
 
         AlertDialog.Builder(this)
             .setTitle(n.displayName)
+            .setMessage("${n.address}\nCosa vuoi fare con questa mailing list?")
             .setItems(options.toTypedArray()) { _, which ->
-                val choice = options[which]
-                when {
-                    choice == "Disiscriviti" -> confirmUnsubscribe(n)
-                    choice.startsWith("Elimina") -> confirmDelete(n)
-                    else -> createRule(n)
+                when (options[which]) {
+                    "Tieni in arrivo" -> {
+                        policies.setPolicy(n.address, NewsletterPolicyStore.Policy.KEEP)
+                        applyFilter()
+                    }
+                    "Cestina sempre i prossimi messaggi" -> {
+                        policies.setPolicy(n.address, NewsletterPolicyStore.Policy.TRASH)
+                        RulesStore(this).addRule(
+                            MailRule(
+                                id = "",
+                                sender = n.address,
+                                action = MailRule.Action.TRASH
+                            )
+                        )
+                        Toast.makeText(
+                            this,
+                            "I prossimi messaggi da ${n.address} andranno nel Cestino",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        applyFilter()
+                    }
+                    "Disiscriviti" -> confirmUnsubscribe(n)
+                    else -> confirmDelete(n)
                 }
             }
             .setNegativeButton("Annulla", null)
@@ -219,17 +349,9 @@ class NewslettersActivity : AppCompatActivity() {
         }
     }
 
-    private fun createRule(n: Newsletter) {
-        RulesStore(this).addRule(MailRule.Field.SENDER, n.address)
-        Toast.makeText(
-            this,
-            "Regola creata: i prossimi messaggi da ${n.address} andranno nel Cestino",
-            Toast.LENGTH_LONG
-        ).show()
-    }
-
     companion object {
         const val EXTRA_FOLDER = "extra_folder"
         const val EXTRA_LIMIT = "extra_limit"
+        const val EXTRA_ONLY_UNDECIDED = "extra_only_undecided"
     }
 }

@@ -32,8 +32,8 @@ class RulesAdapter(
     inner class VH(private val binding: ItemRuleBinding) :
         RecyclerView.ViewHolder(binding.root) {
         fun bind(rule: MailRule) {
-            binding.tvField.text = rule.field.label
-            binding.tvValue.text = "\"${rule.value}\""
+            binding.tvField.text = rule.action.label
+            binding.tvValue.text = rule.describe()
             binding.btnDelete.setOnClickListener { onDelete(rule) }
         }
     }
