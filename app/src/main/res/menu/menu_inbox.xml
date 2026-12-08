@@ -41,6 +41,10 @@
         android:title="Rubrica"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_diag"
+        android:title="Diagnostica cartelle"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_logout"
         android:title="Esci"
         app:showAsAction="never" />

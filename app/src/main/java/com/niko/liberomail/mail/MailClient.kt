@@ -71,7 +71,16 @@ class MailClient(
                 if (found.containsKey(lower)) return
                 val isInbox = full.equals("INBOX", true)
                 val isSent = SENT_HINTS.any { lower.contains(it) }
-                found[lower] = MailFolder(full, displayNameFor(full, f.name), isSent, isInbox)
+
+                // Conteggi via STATUS: non serve aprire la cartella
+                var total = -1
+                var unread = -1
+                try { total = f.messageCount } catch (_: Exception) {}
+                try { unread = f.unreadMessageCount } catch (_: Exception) {}
+
+                found[lower] = MailFolder(
+                    full, displayNameFor(full, f.name), isSent, isInbox, total, unread
+                )
             } catch (_: Exception) {
             }
         }
@@ -91,9 +100,12 @@ class MailClient(
         val result = found.values.toMutableList()
         if (result.none { it.isInbox }) result.add(MailFolder.INBOX)
 
+        // Posta in arrivo per prima, poi le cartelle inviate (quella con più
+        // messaggi per prima: alcuni server ne espongono una vuota di sistema)
         result.sortedWith(
             compareByDescending<MailFolder> { it.isInbox }
                 .thenByDescending { it.isSent }
+                .thenByDescending { if (it.isSent) it.total else Int.MIN_VALUE }
                 .thenBy { it.displayName.lowercase() }
         )
     }

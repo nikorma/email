@@ -1,11 +1,18 @@
 <resources>
     <color name="libero_blue">#0B57D0</color>
-    <color name="libero_blue_dark">#08418F</color>
+    <color name="libero_blue_dark">#083C92</color>
     <color name="white">#FFFFFFFF</color>
-    <color name="bg">#FFF7F8FA</color>
+    <color name="bg">#FFF1F4F9</color>
+    <color name="surface">#FFFFFFFF</color>
     <color name="text_primary">#FF1A1C1E</color>
     <color name="text_secondary">#FF5A5F66</color>
     <color name="unread_dot">#0B57D0</color>
     <color name="row_selected">#FFD7E7FF</color>
     <color name="row_normal">#FFFFFFFF</color>
+
+    <color name="chip_bg">#FFE4EAF4</color>
+    <color name="chip_bg_selected">#0B57D0</color>
+    <color name="chip_text">#FF2C3340</color>
+    <color name="chip_text_selected">#FFFFFFFF</color>
+    <color name="divider">#FFE3E7ED</color>
 </resources>

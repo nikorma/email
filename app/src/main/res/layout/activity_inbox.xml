@@ -12,7 +12,32 @@
         android:layout_height="?attr/actionBarSize"
         android:background="@color/libero_blue"
         app:titleTextColor="@color/white"
+        app:subtitleTextColor="#CFE0FF"
         app:navigationIconTint="@color/white" />
+
+    <!-- Barra cartelle sempre visibile -->
+    <HorizontalScrollView
+        android:id="@+id/folderBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/surface"
+        android:fillViewport="true"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/chipRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="10dp" />
+    </HorizontalScrollView>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/divider" />
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -29,7 +54,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
-                android:paddingBottom="88dp" />
+                android:paddingTop="6dp"
+                android:paddingBottom="96dp" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
         <TextView
@@ -37,6 +63,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:gravity="center"
             android:padding="24dp"
             android:text="Nessun messaggio"
             android:textColor="@color/text_secondary"
@@ -49,15 +76,16 @@
             android:layout_gravity="center"
             android:visibility="gone" />
 
-        <com.google.android.material.floatingactionbutton.FloatingActionButton
+        <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
             android:id="@+id/fabCompose"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
-            android:layout_margin="20dp"
-            android:contentDescription="Scrivi email"
-            android:src="@drawable/ic_edit"
+            android:layout_margin="18dp"
+            android:text="Scrivi"
+            android:textColor="@color/white"
             app:backgroundTint="@color/libero_blue"
-            app:tint="@color/white" />
+            app:icon="@drawable/ic_edit"
+            app:iconTint="@color/white" />
     </FrameLayout>
 </LinearLayout>

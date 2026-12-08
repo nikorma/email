@@ -5,9 +5,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -39,7 +42,7 @@ class InboxActivity : AppCompatActivity() {
     private var currentSort = SortOrder.DATE_DESC
     private var onlyUnread = false
     private var currentLimit = 60
-    private var cachedFolders: List<MailFolder> = emptyList()
+    private var folders: List<MailFolder> = emptyList()
     private val fullList = mutableListOf<EmailMessage>()
     private var selectionCount = 0
 
@@ -82,6 +85,8 @@ class InboxActivity : AppCompatActivity() {
         })
 
         updateTitle()
+        buildChips()        // mostra subito una barra provvisoria
+        loadFolders()       // poi la riempie con le cartelle reali
     }
 
     override fun onResume() {
@@ -90,6 +95,100 @@ class InboxActivity : AppCompatActivity() {
             loadMail(showSpinner = fullList.isEmpty())
         }
     }
+
+    // ---------- Barra delle cartelle ----------
+
+    private fun loadFolders() {
+        lifecycleScope.launch {
+            val list = runCatching {
+                withContext(Dispatchers.IO) { client().listFolders() }
+            }.getOrNull() ?: return@launch
+
+            folders = list
+            // Allinea la cartella corrente a quella reale del server
+            val match = list.firstOrNull { it.fullName.equals(currentFolder.fullName, true) }
+            if (match != null) currentFolder = match
+            buildChips()
+        }
+    }
+
+    /** Cartelle mostrate come pulsanti: in arrivo, inviata, cestino, spam, + "Altre". */
+    private fun quickFolders(): List<MailFolder> {
+        if (folders.isEmpty()) return listOf(MailFolder.INBOX)
+
+        val inbox = folders.firstOrNull { it.isInbox } ?: MailFolder.INBOX
+        // Tra più cartelle "inviata" scegliamo quella che contiene davvero i messaggi
+        val sent = folders.filter { it.isSent }.maxByOrNull { it.total }
+        val trash = folders.firstOrNull { it.displayName == "Cestino" }
+        val spam = folders.firstOrNull { it.displayName == "Posta indesiderata" }
+        val drafts = folders.firstOrNull { it.displayName == "Bozze" }
+
+        return listOfNotNull(inbox, sent, drafts, trash, spam)
+    }
+
+    private fun buildChips() {
+        val row = binding.chipRow
+        row.removeAllViews()
+
+        for (f in quickFolders()) {
+            row.addView(makeChip(f.labelWithCount(), f.fullName.equals(currentFolder.fullName, true)) {
+                selectFolder(f)
+            })
+        }
+
+        if (folders.size > quickFolders().size) {
+            row.addView(makeChip("Altre cartelle…", false) { showFolderPicker() })
+        }
+    }
+
+    private fun makeChip(text: String, selected: Boolean, onClick: () -> Unit): TextView {
+        val chip = TextView(this).apply {
+            this.text = text
+            isSelected = selected
+            setBackgroundResource(R.drawable.chip_bg)
+            setTextColor(ContextCompat.getColorStateList(context, R.color.chip_text))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            setOnClickListener { onClick() }
+        }
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        lp.marginEnd = dp(8)
+        chip.layoutParams = lp
+        return chip
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun selectFolder(f: MailFolder) {
+        if (f.fullName.equals(currentFolder.fullName, true)) return
+        currentFolder = f
+        currentLimit = 60
+        onlyUnread = false
+        adapter.exitSelection()
+        fullList.clear()
+        updateTitle()
+        buildChips()
+        loadMail(showSpinner = true)
+    }
+
+    private fun showFolderPicker() {
+        if (folders.isEmpty()) {
+            loadFolders()
+            return
+        }
+        val names = folders.map { it.labelWithCount() }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Tutte le cartelle")
+            .setItems(names) { _, which -> selectFolder(folders[which]) }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    // ---------- Messaggi ----------
 
     private fun loadMail(showSpinner: Boolean) {
         if (showSpinner) binding.progress.visibility = View.VISIBLE
@@ -136,8 +235,11 @@ class InboxActivity : AppCompatActivity() {
         }
         adapter.submit(sorted)
 
-        binding.tvEmpty.text =
-            if (onlyUnread && !currentFolder.isSent) "Nessun messaggio non letto" else "Nessun messaggio"
+        binding.tvEmpty.text = when {
+            onlyUnread && !currentFolder.isSent -> "Nessun messaggio non letto"
+            currentFolder.isSent -> "Questa cartella è vuota.\nTocca \"Altre cartelle…\" per vedere\ndove il server tiene la posta inviata."
+            else -> "Nessun messaggio"
+        }
         binding.tvEmpty.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
     }
 
@@ -155,36 +257,6 @@ class InboxActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showFolderPicker() {
-        binding.progress.visibility = View.VISIBLE
-        lifecycleScope.launch {
-            val folders = runCatching {
-                withContext(Dispatchers.IO) { client().listFolders() }
-            }.getOrNull()
-            binding.progress.visibility = View.GONE
-
-            if (folders.isNullOrEmpty()) {
-                AlertDialog.Builder(this@InboxActivity)
-                    .setMessage("Impossibile leggere l'elenco delle cartelle.")
-                    .setPositiveButton("OK", null).show()
-                return@launch
-            }
-            cachedFolders = folders
-            val names = folders.map { it.displayName }.toTypedArray()
-            AlertDialog.Builder(this@InboxActivity)
-                .setTitle("Cartelle")
-                .setItems(names) { _, which ->
-                    currentFolder = folders[which]
-                    currentLimit = 60
-                    onlyUnread = false
-                    adapter.exitSelection()
-                    updateTitle()
-                    loadMail(showSpinner = true)
-                }
-                .show()
-        }
-    }
-
     private fun onSelectionChanged(count: Int) {
         selectionCount = count
         if (count > 0) {
@@ -192,9 +264,11 @@ class InboxActivity : AppCompatActivity() {
             supportActionBar?.subtitle = null
             binding.toolbar.setNavigationIcon(R.drawable.ic_close)
             binding.toolbar.setNavigationOnClickListener { adapter.exitSelection() }
+            binding.fabCompose.hide()
         } else {
             updateTitle()
             binding.toolbar.navigationIcon = null
+            binding.fabCompose.show()
         }
         invalidateOptionsMenu()
     }
@@ -215,7 +289,7 @@ class InboxActivity : AppCompatActivity() {
         if (uids.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("Eliminare ${uids.size} messaggi?")
-            .setMessage("Verranno spostati nel Cestino di Libero.")
+            .setMessage("Verranno spostati nel Cestino.")
             .setPositiveButton("Elimina") { _, _ -> deleteSelected(uids) }
             .setNegativeButton("Annulla", null)
             .show()
@@ -277,7 +351,7 @@ class InboxActivity : AppCompatActivity() {
                 applySortAndSubmit()
                 true
             }
-            R.id.action_refresh -> { loadMail(showSpinner = true); true }
+            R.id.action_refresh -> { loadFolders(); loadMail(showSpinner = true); true }
             R.id.action_load_more -> {
                 currentLimit += 50
                 loadMail(showSpinner = true)
@@ -304,10 +378,41 @@ class InboxActivity : AppCompatActivity() {
             R.id.action_contacts -> {
                 startActivity(Intent(this, RubricaActivity::class.java)); true
             }
+            R.id.action_diag -> { showDiagnostics(); true }
             R.id.action_logout -> { logout(); true }
             R.id.action_select_all -> { adapter.selectAllVisible(); true }
             R.id.action_delete_selected -> { confirmDeleteSelected(); true }
             else -> super.onOptionsItemSelected(item)
+        }
+    }
+
+    /** Mostra i nomi tecnici delle cartelle sul server e quanti messaggi contengono. */
+    private fun showDiagnostics() {
+        binding.progress.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val list = runCatching {
+                withContext(Dispatchers.IO) { client().listFolders() }
+            }.getOrNull()
+            binding.progress.visibility = View.GONE
+
+            if (list.isNullOrEmpty()) {
+                AlertDialog.Builder(this@InboxActivity)
+                    .setMessage("Non è stato possibile leggere l'elenco delle cartelle.")
+                    .setPositiveButton("OK", null).show()
+                return@launch
+            }
+            folders = list
+            buildChips()
+
+            val text = list.joinToString("\n") { f ->
+                val n = if (f.total >= 0) "${f.total} messaggi" else "conteggio non disponibile"
+                "• ${f.fullName}\n   ${f.displayName} — $n"
+            }
+            AlertDialog.Builder(this@InboxActivity)
+                .setTitle("Cartelle sul server")
+                .setMessage(text)
+                .setPositiveButton("OK", null)
+                .show()
         }
     }
 
