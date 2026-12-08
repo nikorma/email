@@ -17,6 +17,10 @@
         android:title="Solo non lette"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_newsletters"
+        android:title="Newsletter e disiscrizioni"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_domains"
         android:title="Riepilogo per dominio"
         app:showAsAction="never" />

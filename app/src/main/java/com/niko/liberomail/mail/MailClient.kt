@@ -4,6 +4,7 @@ import android.util.Base64
 import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.data.MailFolder
 import com.niko.liberomail.data.MailRule
+import com.niko.liberomail.data.Newsletter
 import java.util.Date
 import java.util.Properties
 import javax.mail.Flags
@@ -18,7 +19,9 @@ import javax.mail.internet.MimeMessage
 import javax.mail.internet.MimeUtility
 
 /**
- * Connessione IMAP/SMTP verso Libero. Metodi bloccanti: chiamare da un dispatcher IO.
+ * Connessione IMAP/SMTP. Metodi bloccanti: chiamare da un dispatcher IO.
+ * Le operazioni IMAP riusano un'unica connessione condivisa (vedi ConnectionPool),
+ * perché i server limitano gli accessi ravvicinati.
  */
 class MailClient(
     private val host: String,
@@ -35,70 +38,64 @@ class MailClient(
             put("mail.imaps.host", host)
             put("mail.imaps.port", port.toString())
             put("mail.imaps.ssl.enable", "true")
-            put("mail.imaps.connectiontimeout", "15000")
-            put("mail.imaps.timeout", "20000")
-            put("mail.imaps.writetimeout", "20000")
+            put("mail.imaps.connectiontimeout", "30000")
+            put("mail.imaps.timeout", "30000")
+            put("mail.imaps.writetimeout", "30000")
             put("mail.imaps.ssl.protocols", "TLSv1.2 TLSv1.3")
         }
         return Session.getInstance(props)
     }
 
-    private fun openStore(): Store {
-        val store = session().getStore("imaps")
-        store.connect(host, port, user, password)
-        return store
-    }
+    private fun <T> withStore(block: (Store) -> T): T =
+        ConnectionPool.use(host, port, user, password, session(), block)
 
     fun testConnection() {
-        openStore().close()
+        ConnectionPool.reset()
+        withStore { }
     }
 
+    /** Chiude la connessione condivisa (logout o cambio account). */
+    fun disconnect() = ConnectionPool.reset()
+
     /** Elenco delle cartelle del server (Posta in arrivo per prima). */
-    fun listFolders(): List<MailFolder> {
-        val store = openStore()
-        try {
-            val found = LinkedHashMap<String, MailFolder>()
+    fun listFolders(): List<MailFolder> = withStore { store ->
+        val found = LinkedHashMap<String, MailFolder>()
 
-            fun consider(f: Folder) {
-                try {
-                    if (!f.exists()) return
-                    if ((f.type and Folder.HOLDS_MESSAGES) == 0) return
-                    val full = f.fullName
-                    if (full.isBlank()) return
-                    if (found.containsKey(full.lowercase())) return
-                    val lower = full.lowercase()
-                    val isInbox = full.equals("INBOX", true)
-                    val isSent = SENT_HINTS.any { lower.contains(it) }
-                    found[lower] = MailFolder(full, displayNameFor(full, f.name), isSent, isInbox)
-                } catch (_: Exception) {
-                }
+        fun consider(f: Folder) {
+            try {
+                if (!f.exists()) return
+                if ((f.type and Folder.HOLDS_MESSAGES) == 0) return
+                val full = f.fullName
+                if (full.isBlank()) return
+                val lower = full.lowercase()
+                if (found.containsKey(lower)) return
+                val isInbox = full.equals("INBOX", true)
+                val isSent = SENT_HINTS.any { lower.contains(it) }
+                found[lower] = MailFolder(full, displayNameFor(full, f.name), isSent, isInbox)
+            } catch (_: Exception) {
             }
+        }
 
-            // 1) elenco ricorsivo dalla cartella radice
-            try { store.defaultFolder.list("*").forEach { consider(it) } } catch (_: Exception) {}
-            // 2) elenco di primo livello (alcuni server non gestiscono "*")
-            try { store.defaultFolder.list().forEach { consider(it) } } catch (_: Exception) {}
-            // 3) namespace personali
-            try { store.personalNamespaces.forEach { ns ->
+        try { store.defaultFolder.list("*").forEach { consider(it) } } catch (_: Exception) {}
+        try { store.defaultFolder.list().forEach { consider(it) } } catch (_: Exception) {}
+        try {
+            store.personalNamespaces.forEach { ns ->
                 consider(ns)
                 try { ns.list("*").forEach { consider(it) } } catch (_: Exception) {}
-            } } catch (_: Exception) {}
-            // 4) nomi noti provati esplicitamente (rete di sicurezza per Libero)
-            for (name in KNOWN_FOLDERS) {
-                try { consider(store.getFolder(name)) } catch (_: Exception) {}
             }
-
-            val result = found.values.toMutableList()
-            if (result.none { it.isInbox }) result.add(MailFolder.INBOX)
-
-            return result.sortedWith(
-                compareByDescending<MailFolder> { it.isInbox }
-                    .thenByDescending { it.isSent }
-                    .thenBy { it.displayName.lowercase() }
-            )
-        } finally {
-            store.close()
+        } catch (_: Exception) {}
+        for (name in KNOWN_FOLDERS) {
+            try { consider(store.getFolder(name)) } catch (_: Exception) {}
         }
+
+        val result = found.values.toMutableList()
+        if (result.none { it.isInbox }) result.add(MailFolder.INBOX)
+
+        result.sortedWith(
+            compareByDescending<MailFolder> { it.isInbox }
+                .thenByDescending { it.isSent }
+                .thenBy { it.displayName.lowercase() }
+        )
     }
 
     private fun displayNameFor(full: String, name: String): String {
@@ -115,132 +112,134 @@ class MailClient(
     }
 
     /**
-     * Ultimi [limit] messaggi della cartella [folderName]. Se [rules] non è vuota e la
-     * cartella è INBOX, i messaggi che corrispondono a una regola vengono spostati nel
-     * Cestino e non compaiono nella lista.
+     * Ultimi [limit] messaggi della cartella. Se [rules] non è vuota e la cartella è
+     * INBOX, i messaggi che corrispondono a una regola vanno nel Cestino e non compaiono.
      */
     fun fetchMessages(
         folderName: String,
         isSent: Boolean,
         limit: Int = 60,
         rules: List<MailRule> = emptyList()
-    ): List<EmailMessage> {
-        val store = openStore()
-        try {
-            val applyRules = folderName.equals("INBOX", true) && rules.isNotEmpty()
-            val mode = if (applyRules) Folder.READ_WRITE else Folder.READ_ONLY
-            val folder = store.getFolder(folderName)
-            if (!folder.exists()) return emptyList()
+    ): List<EmailMessage> = withStore { store ->
+        val applyRules = folderName.equals("INBOX", true) && rules.isNotEmpty()
+        val mode = if (applyRules) Folder.READ_WRITE else Folder.READ_ONLY
+        val folder = store.getFolder(folderName)
+
+        if (!folder.exists()) {
+            emptyList()
+        } else {
             folder.open(mode)
             try {
                 val total = folder.messageCount
-                if (total == 0) return emptyList()
+                if (total == 0) {
+                    emptyList()
+                } else {
+                    val start = (total - limit + 1).coerceAtLeast(1)
+                    val messages = folder.getMessages(start, total)
 
-                val start = (total - limit + 1).coerceAtLeast(1)
-                val messages = folder.getMessages(start, total)
+                    val fp = javax.mail.FetchProfile().apply {
+                        add(javax.mail.FetchProfile.Item.ENVELOPE)
+                        add(javax.mail.FetchProfile.Item.FLAGS)
+                        add(javax.mail.UIDFolder.FetchProfileItem.UID)
+                    }
+                    folder.fetch(messages, fp)
 
-                val fp = javax.mail.FetchProfile().apply {
-                    add(javax.mail.FetchProfile.Item.ENVELOPE)
-                    add(javax.mail.FetchProfile.Item.FLAGS)
-                    add(javax.mail.UIDFolder.FetchProfileItem.UID)
-                }
-                folder.fetch(messages, fp)
+                    val uidFolder = folder as javax.mail.UIDFolder
+                    val result = ArrayList<EmailMessage>(messages.size)
+                    val toTrash = ArrayList<Message>()
 
-                val uidFolder = folder as javax.mail.UIDFolder
-                val result = ArrayList<EmailMessage>(messages.size)
-                val toTrash = ArrayList<Message>()
+                    for (msg in messages) {
+                        val display = if (isSent) formatRecipient(msg) else formatFrom(msg)
+                        val subject = decode(msg.subject) ?: "(senza oggetto)"
 
-                for (msg in messages) {
-                    val display = if (isSent) formatRecipient(msg) else formatFrom(msg)
-                    val subject = decode(msg.subject) ?: "(senza oggetto)"
-
-                    if (applyRules) {
-                        val address = fromRawAddress(msg)
-                        if (rules.any { it.matches(display, address, subject) }) {
-                            toTrash.add(msg)
-                            continue
+                        if (applyRules) {
+                            val address = fromRawAddress(msg)
+                            if (rules.any { it.matches(display, address, subject) }) {
+                                toTrash.add(msg)
+                                continue
+                            }
                         }
+
+                        result.add(
+                            EmailMessage(
+                                uid = uidFolder.getUID(msg),
+                                contact = display,
+                                address = if (isSent) rawRecipient(msg) else fromRawAddress(msg),
+                                subject = subject,
+                                dateMillis = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L,
+                                seen = msg.isSet(Flags.Flag.SEEN),
+                                outgoing = isSent
+                            )
+                        )
                     }
 
-                    result.add(
-                        EmailMessage(
-                            uid = uidFolder.getUID(msg),
-                            contact = display,
-                            address = if (isSent) rawRecipient(msg) else fromRawAddress(msg),
-                            subject = subject,
-                            dateMillis = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L,
-                            seen = msg.isSet(Flags.Flag.SEEN),
-                            outgoing = isSent
-                        )
-                    )
+                    if (toTrash.isNotEmpty()) moveToTrash(store, folder, toTrash.toTypedArray())
+
+                    result.sortedByDescending { it.dateMillis }
                 }
-
-                if (toTrash.isNotEmpty()) moveToTrash(store, folder, toTrash.toTypedArray())
-
-                return result.sortedByDescending { it.dateMillis }
             } finally {
-                folder.close(applyRules)
+                try { folder.close(applyRules) } catch (_: Exception) {}
             }
-        } finally {
-            store.close()
         }
     }
 
-    fun fetchBody(folderName: String, isSent: Boolean, uid: Long): EmailMessage? {
-        val store = openStore()
-        try {
-            val folder = store.getFolder(folderName)
-            if (!folder.exists()) return null
+    fun fetchBody(folderName: String, isSent: Boolean, uid: Long): EmailMessage? = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) {
+            null
+        } else {
             folder.open(Folder.READ_WRITE)
             try {
                 val uidFolder = folder as javax.mail.UIDFolder
-                val msg = uidFolder.getMessageByUID(uid) ?: return null
+                val msg = uidFolder.getMessageByUID(uid)
+                if (msg == null) {
+                    null
+                } else {
+                    val (html, isHtml) = extractRenderableBody(msg)
+                    if (!isSent) msg.setFlag(Flags.Flag.SEEN, true)
 
-                val (html, isHtml) = extractRenderableBody(msg)
-                if (!isSent) msg.setFlag(Flags.Flag.SEEN, true)
-
-                return EmailMessage(
-                    uid = uid,
-                    contact = if (isSent) formatRecipient(msg) else formatFrom(msg),
-                    address = if (isSent) rawRecipient(msg) else fromRawAddress(msg),
-                    subject = decode(msg.subject) ?: "(senza oggetto)",
-                    dateMillis = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L,
-                    seen = true,
-                    outgoing = isSent,
-                    body = html,
-                    isHtml = isHtml
-                )
+                    EmailMessage(
+                        uid = uid,
+                        contact = if (isSent) formatRecipient(msg) else formatFrom(msg),
+                        address = if (isSent) rawRecipient(msg) else fromRawAddress(msg),
+                        subject = decode(msg.subject) ?: "(senza oggetto)",
+                        dateMillis = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L,
+                        seen = true,
+                        outgoing = isSent,
+                        body = html,
+                        isHtml = isHtml
+                    )
+                }
             } finally {
-                folder.close(false)
+                try { folder.close(false) } catch (_: Exception) {}
             }
-        } finally {
-            store.close()
         }
     }
 
     fun deleteMessages(folderName: String, uids: List<Long>): Boolean {
         if (uids.isEmpty()) return true
-        val store = openStore()
-        try {
+        return withStore { store ->
             val folder = store.getFolder(folderName)
-            if (!folder.exists()) return false
-            folder.open(Folder.READ_WRITE)
-            try {
-                val uidFolder = folder as javax.mail.UIDFolder
-                val toDelete = uids.mapNotNull { uidFolder.getMessageByUID(it) }.toTypedArray()
-                if (toDelete.isEmpty()) return false
-
-                val isTrash = TRASH_CANDIDATES.any { folderName.equals(it, true) }
-                if (!isTrash) moveToTrash(store, folder, toDelete)
-                else for (m in toDelete) m.setFlag(Flags.Flag.DELETED, true)
-
-                folder.expunge()
-                return true
-            } finally {
-                folder.close(true)
+            if (!folder.exists()) {
+                false
+            } else {
+                folder.open(Folder.READ_WRITE)
+                try {
+                    val uidFolder = folder as javax.mail.UIDFolder
+                    val toDelete = uids.mapNotNull { uidFolder.getMessageByUID(it) }.toTypedArray()
+                    if (toDelete.isEmpty()) {
+                        false
+                    } else {
+                        val isTrash = TRASH_CANDIDATES.any { folderName.equals(it, true) }
+                        if (!isTrash) moveToTrash(store, folder, toDelete)
+                        else for (m in toDelete) m.setFlag(Flags.Flag.DELETED, true)
+                        folder.expunge()
+                        true
+                    }
+                } finally {
+                    try { folder.close(true) } catch (_: Exception) {}
+                }
             }
-        } finally {
-            store.close()
         }
     }
 
@@ -248,29 +247,152 @@ class MailClient(
     fun moveMessages(fromFolder: String, toFolder: String, uids: List<Long>): Boolean {
         if (uids.isEmpty()) return true
         if (fromFolder.equals(toFolder, true)) return true
-        val store = openStore()
-        try {
+        return withStore { store ->
             val source = store.getFolder(fromFolder)
-            if (!source.exists()) return false
-            val target = store.getFolder(toFolder)
-            if (!target.exists()) {
-                try { target.create(Folder.HOLDS_MESSAGES) } catch (_: Exception) { return false }
+            if (!source.exists()) {
+                false
+            } else {
+                val target = store.getFolder(toFolder)
+                if (!target.exists()) {
+                    try { target.create(Folder.HOLDS_MESSAGES) } catch (_: Exception) {}
+                }
+                source.open(Folder.READ_WRITE)
+                try {
+                    val uidFolder = source as javax.mail.UIDFolder
+                    val msgs = uids.mapNotNull { uidFolder.getMessageByUID(it) }.toTypedArray()
+                    if (msgs.isEmpty()) {
+                        false
+                    } else {
+                        source.copyMessages(msgs, target)
+                        for (m in msgs) m.setFlag(Flags.Flag.DELETED, true)
+                        source.expunge()
+                        true
+                    }
+                } finally {
+                    try { source.close(true) } catch (_: Exception) {}
+                }
             }
-            source.open(Folder.READ_WRITE)
-            try {
-                val uidFolder = source as javax.mail.UIDFolder
-                val msgs = uids.mapNotNull { uidFolder.getMessageByUID(it) }.toTypedArray()
-                if (msgs.isEmpty()) return false
-                source.copyMessages(msgs, target)
-                for (m in msgs) m.setFlag(Flags.Flag.DELETED, true)
-                source.expunge()
-                return true
-            } finally {
-                source.close(true)
-            }
-        } finally {
-            store.close()
         }
+    }
+
+    /**
+     * Cerca le newsletter: messaggi che espongono l'intestazione standard
+     * List-Unsubscribe, raggruppati per mittente.
+     */
+    fun scanNewsletters(folderName: String, limit: Int = 200): List<Newsletter> =
+        withStore { store ->
+            val folder = store.getFolder(folderName)
+            if (!folder.exists()) {
+                emptyList()
+            } else {
+                folder.open(Folder.READ_ONLY)
+                try {
+                    val total = folder.messageCount
+                    if (total == 0) {
+                        emptyList()
+                    } else {
+                        val start = (total - limit + 1).coerceAtLeast(1)
+                        val messages = folder.getMessages(start, total)
+
+                        val fp = javax.mail.FetchProfile().apply {
+                            add(javax.mail.FetchProfile.Item.ENVELOPE)
+                            add(javax.mail.FetchProfile.Item.FLAGS)
+                            add(javax.mail.UIDFolder.FetchProfileItem.UID)
+                            add("List-Unsubscribe")
+                            add("List-Unsubscribe-Post")
+                        }
+                        folder.fetch(messages, fp)
+
+                        val uidFolder = folder as javax.mail.UIDFolder
+                        val groups = LinkedHashMap<String, MutableList<Message>>()
+                        val headers = HashMap<String, String>()
+                        val postHeaders = HashMap<String, String>()
+
+                        for (msg in messages) {
+                            val raw = try {
+                                msg.getHeader("List-Unsubscribe")?.firstOrNull()
+                            } catch (_: Exception) { null } ?: continue
+
+                            val addr = fromRawAddress(msg).lowercase()
+                            if (addr.isBlank()) continue
+
+                            groups.getOrPut(addr) { mutableListOf() }.add(msg)
+                            if (!headers.containsKey(addr)) {
+                                headers[addr] = raw
+                                val post = try {
+                                    msg.getHeader("List-Unsubscribe-Post")?.firstOrNull()
+                                } catch (_: Exception) { null }
+                                if (post != null) postHeaders[addr] = post
+                            }
+                        }
+
+                        groups.map { (addr, msgs) ->
+                            val raw = headers[addr] ?: ""
+                            val url = extractUnsubUrl(raw)
+                            val mailto = extractUnsubMailto(raw)
+                            val post = postHeaders[addr]?.lowercase() ?: ""
+                            Newsletter(
+                                address = addr,
+                                displayName = formatFrom(msgs.first()),
+                                count = msgs.size,
+                                unread = msgs.count { !it.isSet(Flags.Flag.SEEN) },
+                                unsubscribeUrl = url,
+                                unsubscribeMailto = mailto,
+                                oneClick = url != null && post.contains("one-click"),
+                                uids = msgs.map { uidFolder.getUID(it) }
+                            )
+                        }.sortedWith(
+                            compareByDescending<Newsletter> { it.count }.thenBy { it.displayName }
+                        )
+                    }
+                } finally {
+                    try { folder.close(false) } catch (_: Exception) {}
+                }
+            }
+        }
+
+    /** Estrae il link https dall'intestazione List-Unsubscribe. */
+    private fun extractUnsubUrl(raw: String): String? =
+        Regex("<\\s*(https?://[^>]+)>", RegexOption.IGNORE_CASE)
+            .find(raw)?.groupValues?.get(1)?.trim()
+
+    /** Estrae l'indirizzo mailto dall'intestazione List-Unsubscribe. */
+    private fun extractUnsubMailto(raw: String): String? =
+        Regex("<\\s*mailto:([^>]+)>", RegexOption.IGNORE_CASE)
+            .find(raw)?.groupValues?.get(1)?.trim()
+
+    /**
+     * Disiscrizione "con un clic" (RFC 8058): invia una POST al link indicato
+     * dal mittente. Restituisce true se il server risponde positivamente.
+     */
+    fun unsubscribeOneClick(url: String): Boolean {
+        return try {
+            val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 20000
+                readTimeout = 20000
+                instanceFollowRedirects = true
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("User-Agent", "Mail-App/1.0")
+            }
+            conn.outputStream.use { it.write("List-Unsubscribe=One-Click".toByteArray()) }
+            val code = conn.responseCode
+            conn.disconnect()
+            code in 200..299
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Disiscrizione via email: invia il messaggio richiesto dal mittente. */
+    fun unsubscribeByMail(mailto: String) {
+        val address = mailto.substringBefore('?').trim()
+        val subject = Regex("subject=([^&]+)", RegexOption.IGNORE_CASE)
+            .find(mailto)?.groupValues?.get(1)
+            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+            ?: "unsubscribe"
+        sendEmail(address, subject, "unsubscribe")
     }
 
     fun fetchNewerThan(
@@ -281,17 +403,29 @@ class MailClient(
         fetchMessages("INBOX", isSent = false, limit = limit, rules = rules)
             .filter { it.uid > sinceUid }
 
-    /** Invia un'email via SMTP (smtp.libero.it:465, SSL). [to] può contenere più indirizzi separati da virgola. */
+    /** Invia un'email via SMTP. [to] può contenere più indirizzi separati da virgola. */
     fun sendEmail(to: String, subject: String, body: String) {
+        val useSsl = smtpPort == 465
         val props = Properties().apply {
-            put("mail.transport.protocol", "smtps")
-            put("mail.smtps.host", smtpHost)
-            put("mail.smtps.port", smtpPort.toString())
-            put("mail.smtps.auth", "true")
-            put("mail.smtps.ssl.enable", "true")
-            put("mail.smtps.ssl.protocols", "TLSv1.2 TLSv1.3")
-            put("mail.smtps.connectiontimeout", "15000")
-            put("mail.smtps.timeout", "20000")
+            if (useSsl) {
+                put("mail.transport.protocol", "smtps")
+                put("mail.smtps.host", smtpHost)
+                put("mail.smtps.port", smtpPort.toString())
+                put("mail.smtps.auth", "true")
+                put("mail.smtps.ssl.enable", "true")
+                put("mail.smtps.ssl.protocols", "TLSv1.2 TLSv1.3")
+                put("mail.smtps.connectiontimeout", "30000")
+                put("mail.smtps.timeout", "30000")
+            } else {
+                put("mail.transport.protocol", "smtp")
+                put("mail.smtp.host", smtpHost)
+                put("mail.smtp.port", smtpPort.toString())
+                put("mail.smtp.auth", "true")
+                put("mail.smtp.starttls.enable", "true")
+                put("mail.smtp.ssl.protocols", "TLSv1.2 TLSv1.3")
+                put("mail.smtp.connectiontimeout", "30000")
+                put("mail.smtp.timeout", "30000")
+            }
         }
         val session = Session.getInstance(props)
         val msg = MimeMessage(session)
@@ -301,12 +435,12 @@ class MailClient(
         msg.setText(body, "UTF-8")
         msg.sentDate = Date()
 
-        val transport = session.getTransport("smtps")
+        val transport = session.getTransport(if (useSsl) "smtps" else "smtp")
         try {
             transport.connect(smtpHost, smtpPort, user, password)
             transport.sendMessage(msg, msg.allRecipients)
         } finally {
-            transport.close()
+            try { transport.close() } catch (_: Exception) {}
         }
     }
 
@@ -316,10 +450,7 @@ class MailClient(
         if (msgs.isEmpty()) return
         val trash = findFolder(store, TRASH_CANDIDATES)
         if (trash != null && trash.fullName != source.fullName) {
-            try {
-                source.copyMessages(msgs, trash)
-            } catch (_: Exception) {
-            }
+            try { source.copyMessages(msgs, trash) } catch (_: Exception) {}
         }
         for (m in msgs) m.setFlag(Flags.Flag.DELETED, true)
     }
@@ -380,10 +511,8 @@ class MailClient(
         var html = if (isHtml) text
         else "<pre style=\"white-space:pre-wrap;word-wrap:break-word\">${escapeHtml(text)}</pre>"
 
-        if (cidImages.isNotEmpty()) {
-            for ((cid, dataUri) in cidImages) {
-                html = html.replace("cid:$cid", dataUri, ignoreCase = true)
-            }
+        for ((cid, dataUri) in cidImages) {
+            html = html.replace("cid:$cid", dataUri, ignoreCase = true)
         }
         return html to true
     }
@@ -448,7 +577,6 @@ class MailClient(
 
         private val SENT_HINTS = listOf("sent", "inviat", "gesendet", "enviad")
 
-        /** Nomi comuni provati esplicitamente se il server non li elenca. */
         private val KNOWN_FOLDERS = listOf(
             "INBOX",
             "Posta inviata", "Posta Inviata", "Sent", "Sent Messages", "Sent Items",

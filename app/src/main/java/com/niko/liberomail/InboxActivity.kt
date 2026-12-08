@@ -283,6 +283,13 @@ class InboxActivity : AppCompatActivity() {
                 loadMail(showSpinner = true)
                 true
             }
+            R.id.action_newsletters -> {
+                startActivity(Intent(this, NewslettersActivity::class.java).apply {
+                    putExtra(NewslettersActivity.EXTRA_FOLDER, currentFolder.fullName)
+                    putExtra(NewslettersActivity.EXTRA_LIMIT, maxOf(currentLimit, 200))
+                })
+                true
+            }
             R.id.action_domains -> {
                 startActivity(Intent(this, DomainsActivity::class.java).apply {
                     putExtra(DomainsActivity.EXTRA_FOLDER, currentFolder.fullName)
@@ -306,6 +313,7 @@ class InboxActivity : AppCompatActivity() {
 
     private fun logout() {
         MailCheckWorker.cancel(this)
+        runCatching { client().disconnect() }
         store.clear()
         goToLogin()
     }
