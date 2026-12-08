@@ -14,7 +14,8 @@ import com.niko.liberomail.databinding.ItemEmailBinding
 
 class InboxAdapter(
     private val onOpen: (EmailMessage) -> Unit,
-    private val onSelectionChanged: (Int) -> Unit
+    private val onSelectionChanged: (Int) -> Unit,
+    private val onSenderClick: (EmailMessage) -> Unit = {}
 ) : RecyclerView.Adapter<InboxAdapter.VH>() {
 
     private val items = mutableListOf<EmailMessage>()
@@ -106,6 +107,11 @@ class InboxAdapter(
                 binding.avatar.text = initialOf(contactLabel)
                 binding.avatar.backgroundTintList =
                     android.content.res.ColorStateList.valueOf(colorFor(item.contact))
+            }
+
+            // Tocca l'iniziale per vedere e copiare l'indirizzo del mittente
+            binding.avatar.setOnClickListener {
+                if (selectionMode) toggle(item.uid) else onSenderClick(item)
             }
 
             binding.root.setOnClickListener {

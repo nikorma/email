@@ -11,7 +11,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.niko.liberomail.data.CredentialStore
 import com.niko.liberomail.databinding.ActivityMessageBinding
+import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.mail.MailClient
+import com.niko.liberomail.ui.SenderSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -21,6 +23,7 @@ class MessageActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMessageBinding
     private lateinit var store: CredentialStore
     private var uid: Long = -1L
+    private var current: EmailMessage? = null
     private var folderName: String = "INBOX"
     private var isSent: Boolean = false
 
@@ -73,8 +76,17 @@ class MessageActivity : AppCompatActivity() {
                     binding.tvSubject.text = "Messaggio non trovato"
                     return@onSuccess
                 }
+                current = msg
                 binding.tvSubject.text = msg.subject
                 binding.tvContact.text = if (msg.outgoing) "A: ${msg.contact}" else msg.contact
+
+                // Tocca il mittente per vedere e copiare l'indirizzo
+                val openSender = View.OnClickListener { showSenderSheet() }
+                binding.tvContact.setOnClickListener(openSender)
+                binding.avatar.setOnClickListener(openSender)
+                binding.tvAddress.text = msg.address
+                binding.tvAddress.visibility =
+                    if (msg.address.isBlank()) View.GONE else View.VISIBLE
                 binding.tvDate.text = if (msg.dateMillis > 0) {
                     DateUtils.formatDateTime(
                         this@MessageActivity, msg.dateMillis,
@@ -137,7 +149,79 @@ class MessageActivity : AppCompatActivity() {
         return when (item.itemId) {
             android.R.id.home -> { finish(); true }
             R.id.action_delete -> { confirmDelete(); true }
+            R.id.action_sender -> { showSenderSheet(); true }
             else -> super.onOptionsItemSelected(item)
+        }
+    }
+
+    private fun showSenderSheet() {
+        val msg = current ?: return
+        SenderSheet.show(
+            context = this,
+            message = msg,
+            onDeleteThis = { deleteMessage() },
+            onUnsubscribe = if (msg.isMailingList) ({ unsubscribe(msg) }) else null
+        )
+    }
+
+    /** Disiscrizione dalla mailing list del messaggio aperto. */
+    private fun unsubscribe(msg: EmailMessage) {
+        val url = msg.unsubscribeUrl
+        val policies = com.niko.liberomail.data.NewsletterPolicyStore(this)
+
+        if (msg.oneClickUnsub && url != null) {
+            binding.progress.visibility = View.VISIBLE
+            lifecycleScope.launch {
+                val ok = runCatching {
+                    withContext(Dispatchers.IO) { client().unsubscribeOneClick(url) }
+                }.getOrDefault(false)
+                binding.progress.visibility = View.GONE
+                if (ok) {
+                    policies.setPolicy(msg.address, 
+                        com.niko.liberomail.data.NewsletterPolicyStore.Policy.UNSUBSCRIBED)
+                    android.widget.Toast.makeText(
+                        this@MessageActivity, "Disiscrizione inviata", 
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    openUnsubPage(url)
+                }
+            }
+            return
+        }
+
+        if (url != null) {
+            openUnsubPage(url)
+            policies.setPolicy(msg.address,
+                com.niko.liberomail.data.NewsletterPolicyStore.Policy.UNSUBSCRIBED)
+            return
+        }
+
+        val mailto = msg.unsubscribeMailto ?: return
+        binding.progress.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val ok = runCatching {
+                withContext(Dispatchers.IO) { client().unsubscribeByMail(mailto) }
+            }.isSuccess
+            binding.progress.visibility = View.GONE
+            if (ok) {
+                policies.setPolicy(msg.address,
+                    com.niko.liberomail.data.NewsletterPolicyStore.Policy.UNSUBSCRIBED)
+            }
+            android.widget.Toast.makeText(
+                this@MessageActivity,
+                if (ok) "Disiscrizione inviata" else "Disiscrizione non riuscita",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun openUnsubPage(url: String) {
+        try {
+            startActivity(android.content.Intent(
+                android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)
+            ))
+        } catch (_: Exception) {
         }
     }
 

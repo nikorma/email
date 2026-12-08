@@ -213,6 +213,14 @@ class MailClient(
                     val (html, isHtml) = extractRenderableBody(msg)
                     if (!isSent) msg.setFlag(Flags.Flag.SEEN, true)
 
+                    val unsubRaw = try {
+                        msg.getHeader("List-Unsubscribe")?.firstOrNull()
+                    } catch (_: Exception) { null }
+                    val unsubPost = try {
+                        msg.getHeader("List-Unsubscribe-Post")?.firstOrNull()?.lowercase()
+                    } catch (_: Exception) { null }
+                    val unsubUrl = unsubRaw?.let { extractUnsubUrl(it) }
+
                     EmailMessage(
                         uid = uid,
                         contact = if (isSent) formatRecipient(msg) else formatFrom(msg),
@@ -222,7 +230,11 @@ class MailClient(
                         seen = true,
                         outgoing = isSent,
                         body = html,
-                        isHtml = isHtml
+                        isHtml = isHtml,
+                        unsubscribeUrl = unsubUrl,
+                        unsubscribeMailto = unsubRaw?.let { extractUnsubMailto(it) },
+                        oneClickUnsub = unsubUrl != null &&
+                            (unsubPost?.contains("one-click") == true)
                     )
                 }
             } finally {

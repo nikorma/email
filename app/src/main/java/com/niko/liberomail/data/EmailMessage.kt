@@ -13,8 +13,16 @@ data class EmailMessage(
     val outgoing: Boolean = false,
     val body: String = "",
     val isHtml: Boolean = false,
-    val sizeBytes: Int = -1
+    val sizeBytes: Int = -1,
+    val unsubscribeUrl: String? = null,
+    val unsubscribeMailto: String? = null,
+    val oneClickUnsub: Boolean = false
 ) : Serializable {
+
+    /** true se il messaggio dichiara un modo per disiscriversi. */
+    val isMailingList: Boolean
+        get() = unsubscribeUrl != null || unsubscribeMailto != null
+
 
     /** Dominio del mittente/destinatario, es. "example.com". */
     val domain: String

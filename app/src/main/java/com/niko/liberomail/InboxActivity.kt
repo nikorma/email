@@ -73,7 +73,8 @@ class InboxActivity : AppCompatActivity() {
 
         adapter = InboxAdapter(
             onOpen = { email -> openMessage(email) },
-            onSelectionChanged = { count -> onSelectionChanged(count) }
+            onSelectionChanged = { count -> onSelectionChanged(count) },
+            onSenderClick = { email -> showSenderSheet(email) }
         )
         binding.recycler.layoutManager = LinearLayoutManager(this)
         binding.recycler.adapter = adapter
@@ -429,6 +430,16 @@ class InboxActivity : AppCompatActivity() {
                         .setPositiveButton("OK", null).show()
                 }
         }
+    }
+
+    /** Pannello del mittente: indirizzo, copia e cosa farne. */
+    private fun showSenderSheet(email: EmailMessage) {
+        com.niko.liberomail.ui.SenderSheet.show(
+            context = this,
+            message = email,
+            onDeleteThis = { deleteSelected(listOf(email.uid)) },
+            onChanged = { loadMail(showSpinner = true) }
+        )
     }
 
     private fun openMessage(email: EmailMessage) {
