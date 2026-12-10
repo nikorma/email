@@ -513,6 +513,9 @@ class InboxActivity : AppCompatActivity() {
                 })
                 true
             }
+            R.id.action_guide -> {
+                startActivity(Intent(this, GuideActivity::class.java)); true
+            }
             R.id.action_diag -> { showDiagnostics(); true }
             R.id.action_logout -> { logout(); true }
             R.id.action_select_all -> { adapter.selectAllVisible(); true }

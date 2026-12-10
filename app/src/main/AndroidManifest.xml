@@ -58,6 +58,11 @@
             android:parentActivityName=".InboxActivity" />
 
         <activity
+            android:name=".GuideActivity"
+            android:exported="false"
+            android:parentActivityName=".HomeActivity" />
+
+        <activity
             android:name=".StorageActivity"
             android:exported="false"
             android:parentActivityName=".InboxActivity" />

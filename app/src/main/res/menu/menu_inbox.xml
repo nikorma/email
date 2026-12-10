@@ -45,6 +45,10 @@
         android:title="Spazio occupato"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_guide"
+        android:title="Guida"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_diag"
         android:title="Diagnostica cartelle"
         app:showAsAction="never" />

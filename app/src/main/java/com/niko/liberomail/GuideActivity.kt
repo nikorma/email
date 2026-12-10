@@ -1,0 +1,214 @@
+package com.niko.liberomail
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.animation.AnimationUtils
+import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.niko.liberomail.databinding.ActivityGuideBinding
+import com.niko.liberomail.ui.GuideAdapter
+import com.niko.liberomail.ui.GuideItem
+
+/** Guida passo passo a tutto quello che l'app sa fare. */
+class GuideActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityGuideBinding
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityGuideBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        setSupportActionBar(binding.toolbar)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        supportActionBar?.title = "Guida"
+
+        binding.recycler.layoutManager = LinearLayoutManager(this)
+        binding.recycler.adapter = GuideAdapter(buildGuide())
+        binding.recycler.layoutAnimation =
+            AnimationUtils.loadLayoutAnimation(this, R.anim.layout_anim_cascade)
+
+        binding.btnDone.setOnClickListener {
+            markSeen(this)
+            finish()
+        }
+    }
+
+    override fun onSupportNavigateUp(): Boolean {
+        markSeen(this)
+        finish()
+        return true
+    }
+
+    private fun open(target: Class<*>, extras: (Intent.() -> Unit)? = null) {
+        startActivity(Intent(this, target).apply { extras?.invoke(this) })
+    }
+
+    private fun buildGuide(): List<GuideItem> {
+        var n = 0
+        fun step(
+            title: String,
+            text: String,
+            actionLabel: String? = null,
+            action: (() -> Unit)? = null
+        ) = GuideItem.Step(++n, title, text, actionLabel, action)
+
+        return listOf(
+            GuideItem.Section("Per cominciare"),
+
+            step(
+                "La schermata iniziale",
+                "All'apertura trovi i pulsanti grandi: Posta, Scrivi, Newsletter, Spazio, " +
+                    "Domini, Regole, Rubrica e Account. Sul riquadro Posta compare quante " +
+                    "email hai da leggere."
+            ),
+            step(
+                "Più caselle insieme",
+                "Tocca la barra colorata in alto nella schermata iniziale per aggiungere " +
+                    "un altro account (Libero, TIM, Alice, Gmail, Outlook e altri) e per " +
+                    "passare dall'uno all'altro. L'app ricorda tutto, non devi rifare l'accesso.\n\n" +
+                    "Se l'accesso non riesce, apri \"Parametri server\" e prova la porta 143 " +
+                    "per la ricezione e la 587 per l'invio: alcuni gestori accettano solo quelle."
+            ),
+
+            GuideItem.Section("Leggere la posta"),
+
+            step(
+                "Cambiare cartella",
+                "Dentro Posta, la barra sotto il titolo mostra le cartelle con il numero di " +
+                    "messaggi: In arrivo, Inviata, Bozze, Cestino, Spam. \"Altre cartelle\" " +
+                    "apre l'elenco completo del server.",
+                "Apri la posta"
+            ) { open(InboxActivity::class.java) },
+            step(
+                "Riconoscere i non letti",
+                "I messaggi da leggere hanno una barra colorata a sinistra, sfondo bianco e " +
+                    "testo in grassetto. Quelli già letti sono su sfondo più chiaro."
+            ),
+            step(
+                "Ordinare e filtrare",
+                "L'icona con le righe ordina per data, mittente o \"non lette prima\". " +
+                    "Nel menu (tre puntini) trovi \"Solo non lette\" per nascondere le altre, " +
+                    "e \"Carica altri messaggi\" per andare oltre i primi 60."
+            ),
+            step(
+                "Selezionare più email",
+                "Tieni premuto su un messaggio per entrare in selezione, poi tocca gli altri. " +
+                    "Nel menu c'è \"Seleziona tutti\". Il cestino in alto le elimina in blocco."
+            ),
+
+            GuideItem.Section("Il mittente"),
+
+            step(
+                "Vedere e copiare l'indirizzo",
+                "Tocca l'iniziale colorata di un messaggio nella lista: si apre un pannello " +
+                    "con l'indirizzo completo e \"Copia indirizzo\". Lo stesso pannello si apre " +
+                    "dal messaggio aperto toccando il mittente."
+            ),
+            step(
+                "Decidere al volo",
+                "Dallo stesso pannello puoi cestinare quel messaggio, cestinare sempre da quel " +
+                    "mittente, tenerlo sempre in arrivo, disiscriverti se è una mailing list, " +
+                    "aggiungerlo alla rubrica o scrivergli."
+            ),
+
+            GuideItem.Section("Scrivere"),
+
+            step(
+                "Nuovo messaggio",
+                "Il pulsante Scrivi apre il modulo. I destinatari puoi prenderli dalla Rubrica " +
+                    "dell'app o dai contatti del telefono. \"Aggiungi Cc\" mostra il campo copia " +
+                    "conoscenza.",
+                "Scrivi una email"
+            ) { open(ComposeActivity::class.java) },
+            step(
+                "Rispondere e inoltrare",
+                "Apri un messaggio: l'icona a freccia è Rispondi. Nel menu trovi \"Rispondi a " +
+                    "tutti\", che mette gli altri destinatari in Cc, e \"Inoltra\". Il testo " +
+                    "originale viene citato sotto."
+            ),
+            step(
+                "La rubrica",
+                "Salva i contatti che usi spesso, a mano o importandoli dal telefono.",
+                "Apri la rubrica"
+            ) { open(RubricaActivity::class.java) },
+
+            GuideItem.Section("Fare pulizia"),
+
+            step(
+                "Newsletter e disiscrizioni",
+                "L'app trova i mittenti che permettono la disiscrizione. Spunta più liste e " +
+                    "premi Disiscrivi per farlo in blocco. Toccando una riga scegli se tenerla, " +
+                    "cestinarla sempre o disiscriverti.\n\n" +
+                    "Attenzione: dallo spam vero conviene non disiscriversi, perché conferma che " +
+                    "l'indirizzo è attivo. Per quelli usa \"Cestina sempre\".",
+                "Apri Newsletter"
+            ) { open(NewslettersActivity::class.java) },
+            step(
+                "Quando arriva una lista nuova",
+                "Se ricevi posta da una mailing list mai vista, arriva una notifica per decidere " +
+                    "cosa farne. Il pulsante \"Mostra solo da decidere\" elenca quelle ancora in sospeso."
+            ),
+            step(
+                "Riepilogo per dominio",
+                "Raggruppa i messaggi per dominio del mittente e ti fa eliminare o spostare in " +
+                    "blocco tutto quello che arriva da uno stesso sito.",
+                "Apri Domini"
+            ) { open(DomainsActivity::class.java) },
+            step(
+                "Spazio occupato",
+                "Mostra quanto è piena la casella e i messaggi più pesanti, con una pastiglia " +
+                    "verde, arancione o rossa secondo il peso. \"Analizza tutte le cartelle\" " +
+                    "calcola quanto occupa ciascuna.",
+                "Apri Spazio"
+            ) { open(StorageActivity::class.java) },
+
+            GuideItem.Section("Automatismi"),
+
+            step(
+                "Le regole",
+                "Una regola si attiva quando arriva un'email che soddisfa le condizioni che " +
+                    "scrivi: mittente, oggetto e testo valgono tutte insieme. Per esempio " +
+                    "\"da fornitore@x.it\" e \"contiene fattura\".",
+                "Apri Regole"
+            ) { open(RulesActivity::class.java) },
+            step(
+                "Cosa può fare una regola",
+                "Spostare nel Cestino, segnare come letta, oppure inoltrare a un altro indirizzo. " +
+                    "L'inoltro automatico allega il messaggio originale e non viene mai ripetuto " +
+                    "due volte sullo stesso messaggio.\n\n" +
+                    "Consiglio: prova una regola di inoltro prima su un mittente preciso, per " +
+                    "evitare di inoltrare più posta del previsto."
+            ),
+            step(
+                "Notifiche",
+                "L'app controlla la posta ogni 15 minuti: è il minimo consentito da Android. " +
+                    "Se le notifiche non arrivano, togli l'app dal risparmio energetico nelle " +
+                    "impostazioni del telefono."
+            ),
+
+            GuideItem.Section("Se qualcosa non torna"),
+
+            step(
+                "Diagnostica cartelle",
+                "Nel menu della posta mostra i nomi tecnici delle cartelle sul server e quanti " +
+                    "messaggi contengono. Serve quando una cartella sembra vuota: capita che il " +
+                    "gestore ne tenga due con lo stesso nome."
+            )
+        )
+    }
+
+    companion object {
+        private const val PREFS = "guide_prefs"
+        private const val KEY_SEEN = "guide_seen"
+
+        fun wasSeen(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_SEEN, false)
+
+        fun markSeen(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_SEEN, true).apply()
+        }
+    }
+}

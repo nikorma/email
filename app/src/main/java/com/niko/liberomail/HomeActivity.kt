@@ -52,6 +52,11 @@ class HomeActivity : AppCompatActivity() {
         refreshAccount()
         buildTiles(animate = true)
         loadUnread()
+
+        // Al primo avvio mostriamo la guida, una volta sola
+        if (!GuideActivity.wasSeen(this)) {
+            startActivity(Intent(this, GuideActivity::class.java))
+        }
     }
 
     override fun onResume() {
@@ -105,6 +110,9 @@ class HomeActivity : AppCompatActivity() {
         },
         Tile(R.drawable.ic_account, "Account", R.color.accent_olive) {
             showAccountMenu()
+        },
+        Tile(R.drawable.ic_guide, "Guida", R.color.libero_blue_dark) {
+            startActivity(Intent(this, GuideActivity::class.java))
         }
     )
 
