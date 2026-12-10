@@ -513,6 +513,8 @@ class InboxActivity : AppCompatActivity() {
                 })
                 true
             }
+            R.id.action_empty_trash -> { confirmEmpty("Cestino"); true }
+            R.id.action_empty_spam -> { confirmEmpty("Posta indesiderata"); true }
             R.id.action_guide -> {
                 startActivity(Intent(this, GuideActivity::class.java)); true
             }
@@ -525,6 +527,87 @@ class InboxActivity : AppCompatActivity() {
     }
 
     /** Mostra i nomi tecnici delle cartelle sul server e quanti messaggi contengono. */
+    /**
+     * Svuota il Cestino o la Posta indesiderata. Tra piu cartelle con lo stesso
+     * ruolo sceglie quella che contiene davvero i messaggi.
+     */
+    private fun confirmEmpty(role: String) {
+        val target = folders.filter { it.displayName == role }.maxByOrNull { it.total }
+        if (target == null) {
+            // L'elenco cartelle non e' ancora pronto: lo carico e riprovo
+            binding.progress.visibility = View.VISIBLE
+            lifecycleScope.launch {
+                val list = runCatching {
+                    withContext(Dispatchers.IO) { client().listFolders() }
+                }.getOrNull()
+                binding.progress.visibility = View.GONE
+                if (list.isNullOrEmpty()) {
+                    AlertDialog.Builder(this@InboxActivity)
+                        .setMessage("Non riesco a leggere le cartelle del server.")
+                        .setPositiveButton("OK", null).show()
+                    return@launch
+                }
+                folders = list
+                buildChips()
+                val found = list.filter { it.displayName == role }.maxByOrNull { it.total }
+                if (found == null) {
+                    AlertDialog.Builder(this@InboxActivity)
+                        .setMessage("Nessuna cartella \"$role\" trovata su questo account.")
+                        .setPositiveButton("OK", null).show()
+                } else {
+                    askEmpty(found)
+                }
+            }
+            return
+        }
+        askEmpty(target)
+    }
+
+    private fun askEmpty(folder: MailFolder) {
+        if (folder.total == 0) {
+            AlertDialog.Builder(this)
+                .setMessage("${folder.displayName} è già vuota.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Svuotare ${folder.displayName}?")
+            .setMessage(
+                "Verranno cancellati definitivamente ${folder.total} messaggi.\n" +
+                    "Questa operazione non si può annullare."
+            )
+            .setPositiveButton("Svuota") { _, _ -> doEmpty(folder) }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    private fun doEmpty(folder: MailFolder) {
+        binding.progress.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) { client().emptyFolder(folder.fullName) }
+            }
+            binding.progress.visibility = View.GONE
+
+            result.onSuccess { n ->
+                android.widget.Toast.makeText(
+                    this@InboxActivity,
+                    if (n > 0) "${folder.displayName}: $n messaggi cancellati"
+                    else "${folder.displayName} era già vuota",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                loadFolders()
+                if (currentFolder.fullName.equals(folder.fullName, true)) {
+                    loadMail(showSpinner = true)
+                }
+            }.onFailure { e ->
+                AlertDialog.Builder(this@InboxActivity)
+                    .setMessage("Non è stato possibile svuotare la cartella: ${e.message ?: ""}")
+                    .setPositiveButton("OK", null).show()
+            }
+        }
+    }
+
     private fun showDiagnostics() {
         binding.progress.visibility = View.VISIBLE
         lifecycleScope.launch {

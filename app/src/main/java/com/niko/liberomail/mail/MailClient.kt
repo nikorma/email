@@ -265,6 +265,34 @@ class MailClient(
         }
     }
 
+    /**
+     * Svuota una cartella: cancella definitivamente tutti i messaggi che contiene.
+     * Usato per Cestino e Posta indesiderata, dove lo spostamento nel Cestino
+     * non avrebbe senso. Restituisce quanti ne sono stati rimossi.
+     */
+    fun emptyFolder(folderName: String): Int = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) {
+            0
+        } else {
+            folder.open(Folder.READ_WRITE)
+            try {
+                val messages = folder.messages
+                if (messages.isEmpty()) {
+                    0
+                } else {
+                    for (m in messages) {
+                        try { m.setFlag(Flags.Flag.DELETED, true) } catch (_: Exception) {}
+                    }
+                    folder.expunge()
+                    messages.size
+                }
+            } finally {
+                try { folder.close(true) } catch (_: Exception) {}
+            }
+        }
+    }
+
     fun deleteMessages(folderName: String, uids: List<Long>): Boolean {
         if (uids.isEmpty()) return true
         return withStore { store ->

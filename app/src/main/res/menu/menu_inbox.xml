@@ -33,6 +33,14 @@
         android:title="Carica altri messaggi"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_empty_trash"
+        android:title="Svuota il Cestino"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_empty_spam"
+        android:title="Svuota la Posta indesiderata"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_rules"
         android:title="Regole"
         app:showAsAction="never" />

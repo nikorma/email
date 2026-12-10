@@ -150,6 +150,14 @@ class GuideActivity : AppCompatActivity() {
                     "cosa farne. Il pulsante \"Mostra solo da decidere\" elenca quelle ancora in sospeso."
             ),
             step(
+                "Svuotare Cestino e Spam",
+                "Nel menu della posta ci sono \"Svuota il Cestino\" e \"Svuota la Posta " +
+                    "indesiderata\": cancellano in un colpo solo tutto quello che contengono. " +
+                    "Prima di procedere ti viene detto quanti messaggi spariranno.\n\n" +
+                    "Attenzione: qui la cancellazione è definitiva, i messaggi non finiscono " +
+                    "da nessun'altra parte."
+            ),
+            step(
                 "Riepilogo per dominio",
                 "Raggruppa i messaggi per dominio del mittente e ti fa eliminare o spostare in " +
                     "blocco tutto quello che arriva da uno stesso sito.",
