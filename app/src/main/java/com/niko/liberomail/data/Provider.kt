@@ -46,19 +46,28 @@ data class Provider(
                 listOf("tiscali.it")
             ),
             Provider(
-                "TIM Mail (@tim.it)", "imap.tim.it", 993, "smtp.tim.it", 587,
+                "TIM Mail (@tim.it)", "imap.tim.it", 143, "smtp.tim.it", 587,
                 listOf("tim.it"),
-                "Se l'accesso non riesce, prova i parametri alternativi: IMAP imap.tim.it porta 143 e SMTP smtp.tim.it porta 587."
+                "TIM consente l'accesso da app di posta soprattutto quando sei su rete TIM " +
+                    "(linea fissa o dati mobili TIM). Da un altro operatore puo' essere " +
+                    "bloccato e funzionare solo la webmail.\n\n" +
+                    "Serve la password della casella, non quella di MyTIM. " +
+                    "Parametri alternativi: IMAP porta 993 (SSL)."
             ),
             Provider(
-                "Alice Mail (@alice.it)", "imap.alice.it", 993, "smtp.alice.it", 587,
+                "Alice Mail (@alice.it)", "in.alice.it", 143, "out.alice.it", 587,
                 listOf("alice.it"),
-                "Alice e confluita in TIM ma usa server propri. Se non va, prova IMAP in.alice.it porta 143 e SMTP out.alice.it porta 587."
+                "Alice e' confluita in TIM ma usa server propri: non usare quelli @tim.it.\n\n" +
+                    "TIM consente l'accesso da app di posta soprattutto su rete TIM (linea " +
+                    "fissa o dati mobili TIM); da un altro operatore puo' funzionare solo la " +
+                    "webmail. Parametri alternativi: imap.alice.it porta 993 (SSL)."
             ),
             Provider(
-                "TIN (@tin.it)", "imaps.tin.it", 993, "smtps.tin.it", 465,
+                "TIN (@tin.it)", "imap.tim.it", 143, "smtp.tim.it", 587,
                 listOf("tin.it"),
-                "In alternativa puoi usare i server TIM: imap.tim.it e smtp.tim.it."
+                "Le caselle @tin.it usano i server TIM. Valgono le stesse condizioni: " +
+                    "l'accesso da app di posta puo' richiedere la rete TIM.\n\n" +
+                    "Parametri alternativi: imaps.tin.it porta 993 e smtps.tin.it porta 465."
             ),
             Provider(
                 "Virgilio", "in.virgilio.it", 993, "out.virgilio.it", 465,

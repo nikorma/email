@@ -9,6 +9,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.niko.liberomail.data.CredentialStore
+import com.niko.liberomail.data.DailyQuip
 import com.niko.liberomail.databinding.ActivityHomeBinding
 import com.niko.liberomail.databinding.ItemHomeTileBinding
 import com.niko.liberomail.mail.MailClient
@@ -50,6 +51,7 @@ class HomeActivity : AppCompatActivity() {
         MailCheckWorker.schedule(this)
 
         refreshAccount()
+        showQuip()
         buildTiles(animate = true)
         loadUnread()
 
@@ -63,6 +65,7 @@ class HomeActivity : AppCompatActivity() {
         super.onResume()
         if (::binding.isInitialized) {
             refreshAccount()
+            showQuip()
             loadUnread()
         }
     }
@@ -75,6 +78,42 @@ class HomeActivity : AppCompatActivity() {
         binding.tvAccountHint.text =
             if (n > 1) "$n account configurati · tocca per cambiare"
             else "Tocca per aggiungere un altro account"
+    }
+
+    /** Frase del giorno: cambia a mezzanotte, si può nascondere o disattivare. */
+    private fun showQuip() {
+        if (!DailyQuip.shouldShow(this)) {
+            binding.quipCard.visibility = View.GONE
+            return
+        }
+
+        binding.tvQuip.text = DailyQuip.today()
+        binding.quipCard.visibility = View.VISIBLE
+        binding.quipCard.alpha = 0f
+        binding.quipCard.translationY = -20f
+        binding.quipCard.animate()
+            .alpha(1f).translationY(0f).setDuration(380).start()
+
+        binding.btnQuipClose.setOnClickListener {
+            DailyQuip.hideForToday(this)
+            hideQuip()
+        }
+        binding.btnQuipOff.setOnClickListener {
+            DailyQuip.setEnabled(this, false)
+            hideQuip()
+            android.widget.Toast.makeText(
+                this,
+                "Frase del giorno disattivata. Puoi riattivarla dal menu Account.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun hideQuip() {
+        binding.quipCard.animate()
+            .alpha(0f).translationY(-20f).setDuration(220)
+            .withEndAction { binding.quipCard.visibility = View.GONE }
+            .start()
     }
 
     // ---------- Riquadri del menu ----------
@@ -186,6 +225,10 @@ class HomeActivity : AppCompatActivity() {
             if (it.id == store.active?.id) "● ${it.email}" else "○ ${it.email}"
         }.toMutableList()
         labels.add("+ Aggiungi un account")
+        labels.add(
+            if (DailyQuip.isEnabled(this)) "Disattiva la frase del giorno"
+            else "Attiva la frase del giorno"
+        )
         if (list.size > 1) labels.add("Rimuovi l'account attivo")
 
         AlertDialog.Builder(this)
@@ -194,6 +237,17 @@ class HomeActivity : AppCompatActivity() {
                 when {
                     which < list.size -> switchTo(list[which].id)
                     labels[which].startsWith("+") -> addAccount()
+                    labels[which].endsWith("la frase del giorno") -> {
+                        val nuovo = !DailyQuip.isEnabled(this)
+                        DailyQuip.setEnabled(this, nuovo)
+                        showQuip()
+                        android.widget.Toast.makeText(
+                            this,
+                            if (nuovo) "Frase del giorno attivata"
+                            else "Frase del giorno disattivata",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
                     else -> confirmRemoveActive()
                 }
             }

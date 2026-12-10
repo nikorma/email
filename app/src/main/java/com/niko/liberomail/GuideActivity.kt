@@ -63,12 +63,22 @@ class GuideActivity : AppCompatActivity() {
                     "email hai da leggere."
             ),
             step(
+                "La frase del giorno",
+                "All'apertura compare una frase diversa ogni giorno. La \"✕\" la nasconde " +
+                    "fino a domani, \"Non mostrare più\" la disattiva del tutto. " +
+                    "Puoi riattivarla quando vuoi dal menu Account."
+            ),
+            step(
                 "Più caselle insieme",
                 "Tocca la barra colorata in alto nella schermata iniziale per aggiungere " +
                     "un altro account (Libero, TIM, Alice, Gmail, Outlook e altri) e per " +
                     "passare dall'uno all'altro. L'app ricorda tutto, non devi rifare l'accesso.\n\n" +
                     "Se l'accesso non riesce, apri \"Parametri server\" e prova la porta 143 " +
-                    "per la ricezione e la 587 per l'invio: alcuni gestori accettano solo quelle."
+                    "per la ricezione e la 587 per l'invio: alcuni gestori accettano solo quelle.\n\n" +
+                    "Caselle TIM, Alice e TIN: TIM consente l'accesso dalle app di posta " +
+                    "soprattutto quando sei collegato alla rete TIM, fissa o mobile. Da un altro " +
+                    "operatore può funzionare solo la webmail, anche con i parametri giusti. " +
+                    "Serve la password della casella, non quella di MyTIM."
             ),
 
             GuideItem.Section("Leggere la posta"),
