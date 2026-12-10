@@ -46,8 +46,23 @@ data class Provider(
                 listOf("tiscali.it")
             ),
             Provider(
-                "Virgilio / Alice", "in.virgilio.it", 993, "out.virgilio.it", 465,
-                listOf("virgilio.it", "alice.it", "tin.it")
+                "TIM Mail (@tim.it)", "imap.tim.it", 993, "smtp.tim.it", 587,
+                listOf("tim.it"),
+                "Se l'accesso non riesce, prova i parametri alternativi: IMAP imap.tim.it porta 143 e SMTP smtp.tim.it porta 587."
+            ),
+            Provider(
+                "Alice Mail (@alice.it)", "imap.alice.it", 993, "smtp.alice.it", 587,
+                listOf("alice.it"),
+                "Alice e confluita in TIM ma usa server propri. Se non va, prova IMAP in.alice.it porta 143 e SMTP out.alice.it porta 587."
+            ),
+            Provider(
+                "TIN (@tin.it)", "imaps.tin.it", 993, "smtps.tin.it", 465,
+                listOf("tin.it"),
+                "In alternativa puoi usare i server TIM: imap.tim.it e smtp.tim.it."
+            ),
+            Provider(
+                "Virgilio", "in.virgilio.it", 993, "out.virgilio.it", 465,
+                listOf("virgilio.it")
             ),
             Provider(
                 "Fastweb", "imap.fastwebnet.it", 993, "smtp.fastwebnet.it", 465,

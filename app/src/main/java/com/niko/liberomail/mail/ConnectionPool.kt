@@ -26,9 +26,10 @@ object ConnectionPool {
         user: String,
         password: String,
         session: Session,
+        protocol: String = "imaps",
         block: (Store) -> T
     ): T {
-        val newKey = "$user@$host:$port"
+        val newKey = "$user@$host:$port/$protocol"
 
         // Cambio account: chiudi la connessione precedente
         if (key != null && key != newKey) {
@@ -46,7 +47,7 @@ object ConnectionPool {
             }
         }
 
-        val fresh = session.getStore("imaps")
+        val fresh = session.getStore(protocol)
         fresh.connect(host, port, user, password)
         store = fresh
         return block(fresh)

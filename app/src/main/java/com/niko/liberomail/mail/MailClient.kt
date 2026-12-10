@@ -32,22 +32,35 @@ class MailClient(
     private val smtpPort: Int = 465
 ) {
 
+    /**
+     * Sulla 993 si usa SSL diretto (imaps); sulla 143 il collegamento parte in
+     * chiaro e viene protetto con STARTTLS, come richiedono TIM e altri gestori.
+     */
+    private val imapProtocol: String
+        get() = if (port == 143) "imap" else "imaps"
+
     private fun session(): Session {
+        val proto = imapProtocol
         val props = Properties().apply {
-            put("mail.store.protocol", "imaps")
-            put("mail.imaps.host", host)
-            put("mail.imaps.port", port.toString())
-            put("mail.imaps.ssl.enable", "true")
-            put("mail.imaps.connectiontimeout", "30000")
-            put("mail.imaps.timeout", "30000")
-            put("mail.imaps.writetimeout", "30000")
-            put("mail.imaps.ssl.protocols", "TLSv1.2 TLSv1.3")
+            put("mail.store.protocol", proto)
+            put("mail.$proto.host", host)
+            put("mail.$proto.port", port.toString())
+            if (proto == "imaps") {
+                put("mail.imaps.ssl.enable", "true")
+            } else {
+                put("mail.imap.starttls.enable", "true")
+                put("mail.imap.starttls.required", "true")
+            }
+            put("mail.$proto.connectiontimeout", "30000")
+            put("mail.$proto.timeout", "30000")
+            put("mail.$proto.writetimeout", "30000")
+            put("mail.$proto.ssl.protocols", "TLSv1.2 TLSv1.3")
         }
         return Session.getInstance(props)
     }
 
     private fun <T> withStore(block: (Store) -> T): T =
-        ConnectionPool.use(host, port, user, password, session(), block)
+        ConnectionPool.use(host, port, user, password, session(), imapProtocol, block)
 
     fun testConnection() {
         ConnectionPool.reset()
