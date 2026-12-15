@@ -223,7 +223,8 @@ class MailClient(
                 if (msg == null) {
                     null
                 } else {
-                    val (html, isHtml) = extractRenderableBody(msg)
+                    val msgSize = try { msg.size } catch (_: Exception) { -1 }
+                    val (html, isHtml) = extractRenderableBody(msg, msgSize)
                     if (!isSent) msg.setFlag(Flags.Flag.SEEN, true)
 
                     val unsubRaw = try {
@@ -829,26 +830,66 @@ class MailClient(
         return try { MimeUtility.decodeText(value) } catch (_: Exception) { value }
     }
 
-    private fun extractRenderableBody(part: Part): Pair<String, Boolean> {
-        val cidImages = HashMap<String, String>()
-        collectInlineImages(part, cidImages)
+    /**
+     * Prepara il corpo da mostrare. Le immagini incorporate vengono convertite
+     * in testo e finiscono dentro la pagina: su messaggi molto pesanti questo
+     * esauriva la memoria e bloccava l'app, quindi qui ci sono dei limiti.
+     */
+    private fun extractRenderableBody(part: Part, messageSize: Int = -1): Pair<String, Boolean> {
+        val (rawText, isHtml) = findBody(part)
+        if (rawText.isBlank()) return "(messaggio senza testo)" to false
 
-        val (text, isHtml) = findBody(part)
-        if (text.isBlank()) return "(messaggio senza testo)" to false
+        var text = rawText
+        var troncato = false
+        if (text.length > MAX_BODY_CHARS) {
+            text = text.substring(0, MAX_BODY_CHARS)
+            troncato = true
+        }
 
         var html = if (isHtml) text
         else "<pre style=\"white-space:pre-wrap;word-wrap:break-word\">${escapeHtml(text)}</pre>"
 
-        for ((cid, dataUri) in cidImages) {
-            html = html.replace("cid:$cid", dataUri, ignoreCase = true)
+        // Le immagini si incorporano solo se il messaggio non e' enorme e solo
+        // finche' restano entro il tetto complessivo.
+        val tropoGrande = messageSize in 1 until Int.MAX_VALUE && messageSize > MAX_MESSAGE_FOR_IMAGES
+        var immaginiSaltate = 0
+
+        if (!tropoGrande && html.contains("cid:", ignoreCase = true)) {
+            val cidImages = HashMap<String, String>()
+            immaginiSaltate = collectInlineImages(part, cidImages)
+            try {
+                for ((cid, dataUri) in cidImages) {
+                    if (!html.contains("cid:$cid", ignoreCase = true)) continue
+                    html = html.replace("cid:$cid", dataUri, ignoreCase = true)
+                }
+            } catch (_: OutOfMemoryError) {
+                // Meglio il messaggio senza immagini che l'app che si chiude
+                immaginiSaltate += cidImages.size
+            }
+        } else if (tropoGrande) {
+            immaginiSaltate = -1
         }
+
+        val avvisi = buildList {
+            if (troncato) add("Messaggio molto lungo: ne vedi la prima parte.")
+            if (immaginiSaltate == -1) add("Messaggio molto pesante: immagini non caricate.")
+            else if (immaginiSaltate > 0) add("$immaginiSaltate immagini troppo pesanti non caricate.")
+        }
+
+        if (avvisi.isNotEmpty()) {
+            val nota = avvisi.joinToString(" ")
+            html = "<div style=\"background:#FFF3CD;color:#664D03;padding:10px;" +
+                "border-radius:8px;margin-bottom:12px;font-size:13px\">" +
+                escapeHtml(nota) + "</div>" + html
+        }
+
         return html to true
     }
 
     private fun findBody(part: Part): Pair<String, Boolean> {
         try {
-            if (part.isMimeType("text/plain")) return (part.content?.toString() ?: "") to false
-            if (part.isMimeType("text/html")) return (part.content?.toString() ?: "") to true
+            if (part.isMimeType("text/plain")) return readText(part) to false
+            if (part.isMimeType("text/html")) return readText(part) to true
             if (part.isMimeType("multipart/*")) {
                 val mp = part.content as? Multipart ?: return "" to false
                 var htmlFallback: String? = null
@@ -866,31 +907,70 @@ class MailClient(
                 if (plainFallback != null) return plainFallback to false
             }
         } catch (_: Exception) {
+        } catch (_: OutOfMemoryError) {
         }
         return "" to false
     }
 
-    private fun collectInlineImages(part: Part, out: HashMap<String, String>) {
-        try {
-            if (part.isMimeType("multipart/*")) {
-                val mp = part.content as? Multipart ?: return
-                for (i in 0 until mp.count) collectInlineImages(mp.getBodyPart(i), out)
-                return
-            }
-            val contentType = part.contentType?.lowercase() ?: ""
-            if (contentType.startsWith("image/")) {
-                val cidHeader = part.getHeader("Content-ID")?.firstOrNull()
-                    ?: part.getHeader("Content-Id")?.firstOrNull()
-                if (cidHeader != null) {
-                    val cid = cidHeader.trim().removePrefix("<").removeSuffix(">")
-                    val mime = contentType.substringBefore(';').trim()
-                    val bytes = part.inputStream.use { it.readBytes() }
-                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                    out[cid] = "data:$mime;base64,$b64"
-                }
-            }
+    /** Legge una parte di testo fermandosi al tetto, per non riempire la memoria. */
+    private fun readText(part: Part): String {
+        return try {
+            val content = part.content
+            val s = content?.toString() ?: ""
+            if (s.length > MAX_BODY_CHARS) s.substring(0, MAX_BODY_CHARS) else s
         } catch (_: Exception) {
+            ""
+        } catch (_: OutOfMemoryError) {
+            ""
         }
+    }
+
+    /**
+     * Raccoglie le immagini incorporate. Restituisce quante ne ha saltate
+     * perche' troppo pesanti o perche' si e' raggiunto il tetto complessivo.
+     */
+    private fun collectInlineImages(part: Part, out: HashMap<String, String>): Int {
+        var saltate = 0
+        var totale = 0L
+
+        fun scan(p: Part) {
+            try {
+                if (p.isMimeType("multipart/*")) {
+                    val mp = p.content as? Multipart ?: return
+                    for (i in 0 until mp.count) scan(mp.getBodyPart(i))
+                    return
+                }
+                val contentType = p.contentType?.lowercase() ?: ""
+                if (!contentType.startsWith("image/")) return
+
+                val cidHeader = p.getHeader("Content-ID")?.firstOrNull()
+                    ?: p.getHeader("Content-Id")?.firstOrNull() ?: return
+
+                val size = try { p.size } catch (_: Exception) { -1 }
+                if (size > MAX_INLINE_IMAGE || totale > MAX_INLINE_TOTAL) {
+                    saltate++
+                    return
+                }
+
+                val cid = cidHeader.trim().removePrefix("<").removeSuffix(">")
+                val mime = contentType.substringBefore(';').trim()
+                val bytes = p.inputStream.use { it.readBytes() }
+
+                if (bytes.size > MAX_INLINE_IMAGE || totale + bytes.size > MAX_INLINE_TOTAL) {
+                    saltate++
+                    return
+                }
+                totale += bytes.size
+                out[cid] = "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            } catch (_: Exception) {
+                saltate++
+            } catch (_: OutOfMemoryError) {
+                saltate++
+            }
+        }
+
+        scan(part)
+        return saltate
     }
 
     private fun escapeHtml(s: String): String = s
@@ -899,6 +979,18 @@ class MailClient(
         .replace(">", "&gt;")
 
     companion object {
+        /** Oltre questa lunghezza il testo viene troncato. */
+        private const val MAX_BODY_CHARS = 600_000
+
+        /** Immagine incorporata piu grande che accettiamo (circa 1,5 MB). */
+        private const val MAX_INLINE_IMAGE = 1_500_000
+
+        /** Tetto complessivo delle immagini incorporate in un messaggio. */
+        private const val MAX_INLINE_TOTAL = 4_000_000L
+
+        /** Oltre questa dimensione il messaggio si apre senza immagini. */
+        private const val MAX_MESSAGE_FOR_IMAGES = 12_000_000
+
         private val TRASH_CANDIDATES = listOf(
             "Cestino", "Trash", "INBOX.Trash", "Deleted", "Posta eliminata", "Deleted Messages"
         )

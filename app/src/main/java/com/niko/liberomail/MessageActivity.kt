@@ -68,7 +68,11 @@ class MessageActivity : AppCompatActivity() {
         binding.progress.visibility = View.VISIBLE
         lifecycleScope.launch {
             val result = runCatching {
-                withContext(Dispatchers.IO) { client().fetchBody(folderName, isSent, uid) }
+                // Oltre il minuto consideriamo il caricamento perso: senza questo
+                // limite l'attesa restava infinita e sembrava un blocco.
+                kotlinx.coroutines.withTimeout(60_000) {
+                    withContext(Dispatchers.IO) { client().fetchBody(folderName, isSent, uid) }
+                }
             }
             binding.progress.visibility = View.GONE
 
@@ -99,13 +103,28 @@ class MessageActivity : AppCompatActivity() {
                 binding.avatar.backgroundTintList =
                     android.content.res.ColorStateList.valueOf(colorFor(msg.contact))
 
-                binding.webView.loadDataWithBaseURL(
-                    "https://mail.invalid/", wrapHtml(msg.body), "text/html", "UTF-8", null
-                )
+                try {
+                    binding.webView.loadDataWithBaseURL(
+                        "https://mail.invalid/", wrapHtml(msg.body), "text/html", "UTF-8", null
+                    )
+                } catch (e: Throwable) {
+                    binding.webView.loadData(
+                        "Il messaggio è troppo pesante per essere mostrato per intero.",
+                        "text/plain", "UTF-8"
+                    )
+                }
             }.onFailure { e ->
-                binding.tvSubject.text = "Errore"
+                binding.tvSubject.text = "Messaggio non caricato"
+                val motivo = when (e) {
+                    is OutOfMemoryError ->
+                        "Il messaggio è troppo pesante per la memoria disponibile."
+                    is kotlinx.coroutines.TimeoutCancellationException ->
+                        "Il server ci sta mettendo troppo: riprova, oppure il messaggio " +
+                            "contiene allegati molto grandi."
+                    else -> e.message ?: "errore sconosciuto"
+                }
                 binding.webView.loadData(
-                    "Impossibile leggere il messaggio: ${e.message ?: ""}", "text/plain", "UTF-8"
+                    "Impossibile leggere il messaggio.\n\n$motivo", "text/plain", "UTF-8"
                 )
             }
         }
@@ -219,13 +238,30 @@ class MessageActivity : AppCompatActivity() {
         }
     }
 
-    private fun htmlToText(html: String): String = try {
-        androidx.core.text.HtmlCompat
-            .fromHtml(html, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT)
-            .toString()
-            .trim()
-    } catch (_: Throwable) {
-        html.replace(Regex("<[^>]+>"), " ").trim()
+    /**
+     * Converte l'HTML in testo per la citazione. Si lavora su una porzione:
+     * su messaggi molto lunghi l'operazione avviene mentre l'utente aspetta
+     * e bloccherebbe l'app.
+     */
+    private fun htmlToText(html: String): String {
+        val sorgente = if (html.length > MAX_QUOTE_CHARS) {
+            html.substring(0, MAX_QUOTE_CHARS)
+        } else {
+            html
+        }
+        val testo = try {
+            androidx.core.text.HtmlCompat
+                .fromHtml(sorgente, androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT)
+                .toString()
+                .trim()
+        } catch (_: Throwable) {
+            sorgente.replace(Regex("<[^>]+>"), " ").trim()
+        }
+        return if (html.length > MAX_QUOTE_CHARS) {
+            testo + "\n\n[...] (messaggio originale accorciato)"
+        } else {
+            testo
+        }
     }
 
     private fun splitAddresses(list: String): List<String> =
@@ -339,6 +375,9 @@ class MessageActivity : AppCompatActivity() {
     }
 
     companion object {
+        /** Quanta parte del messaggio originale finisce nella citazione. */
+        private const val MAX_QUOTE_CHARS = 40_000
+
         const val EXTRA_UID = "extra_uid"
         const val EXTRA_FOLDER = "extra_folder"
         const val EXTRA_IS_SENT = "extra_is_sent"
