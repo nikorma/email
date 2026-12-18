@@ -11,6 +11,14 @@
         <item name="materialButtonOutlinedStyle">@style/App.Button.Outlined</item>
     </style>
 
+    <!-- Schermata di avvio: busta che compare con un rimbalzo -->
+    <style name="Theme.App.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/libero_blue</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="windowSplashScreenAnimationDuration">550</item>
+        <item name="postSplashScreenTheme">@style/Theme.LiberoMail</item>
+    </style>
+
     <style name="App.Button" parent="Widget.Material3.Button">
         <item name="cornerRadius">14dp</item>
         <item name="android:textAllCaps">false</item>

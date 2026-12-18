@@ -33,6 +33,20 @@ class HomeActivity : AppCompatActivity() {
         ) { refreshAccount(); buildTiles(animate = false); loadUnread() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Va installata prima di tutto: tiene a schermo la busta animata
+        // finche' l'app non e' pronta, poi la fa uscire con una dissolvenza.
+        val splash = androidx.core.splashscreen.SplashScreen.installSplashScreen(this)
+        splash.setOnExitAnimationListener { provider ->
+            val vista = provider.view
+            vista.animate()
+                .alpha(0f)
+                .scaleX(1.15f)
+                .scaleY(1.15f)
+                .setDuration(320)
+                .withEndAction { provider.remove() }
+                .start()
+        }
+
         super.onCreate(savedInstanceState)
         store = CredentialStore(this)
 
@@ -51,6 +65,7 @@ class HomeActivity : AppCompatActivity() {
         MailCheckWorker.schedule(this)
 
         refreshAccount()
+        animateHeader()
         showQuip()
         buildTiles(animate = true)
         loadUnread()
@@ -78,6 +93,17 @@ class HomeActivity : AppCompatActivity() {
         binding.tvAccountHint.text =
             if (n > 1) "$n account configurati · tocca per cambiare"
             else "Tocca per aggiungere un altro account"
+    }
+
+    /** La barra dell'account scende dall'alto all'apertura. */
+    private fun animateHeader() {
+        binding.accountBar.alpha = 0f
+        binding.accountBar.translationY = -40f
+        binding.accountBar.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(420)
+            .start()
     }
 
     /** Frase del giorno: cambia a mezzanotte, si può nascondere o disattivare. */
