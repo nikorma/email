@@ -14,6 +14,13 @@ object Rules {
                 action = MailRule.Action.TRASH
             )
         }
-        return manual + trashed
+        val bloccati = BlacklistStore(context).addresses().map { addr ->
+            MailRule(
+                id = "blacklist:$addr",
+                sender = addr,
+                action = MailRule.Action.TRASH
+            )
+        }
+        return manual + trashed + bloccati
     }
 }

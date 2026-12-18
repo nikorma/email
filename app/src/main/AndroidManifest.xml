@@ -95,6 +95,11 @@
             android:exported="false"
             android:parentActivityName=".InboxActivity" />
 
+        <activity
+            android:name=".BlacklistActivity"
+            android:exported="false"
+            android:parentActivityName=".HomeActivity" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

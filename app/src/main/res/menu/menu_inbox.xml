@@ -50,6 +50,10 @@
         android:title="Svuota la Posta indesiderata"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_blacklist"
+        android:title="Mittenti bloccati"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_rules"
         android:title="Regole"
         app:showAsAction="never" />

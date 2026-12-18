@@ -58,10 +58,18 @@ class GuideActivity : AppCompatActivity() {
 
             step(
                 "La schermata iniziale",
-                "All'apertura trovi i pulsanti grandi: Posta, Scrivi, Newsletter, Spazio, " +
-                    "Domini, Regole, Rubrica e Account. Sul riquadro Posta compare quante " +
-                    "email hai da leggere."
+                "In alto c'è il saluto con il tuo nome, al centro i riquadri: Posta, Scrivi, " +
+                    "Cerca, In attesa, Allegati, Spese, Newsletter, Spazio, Bloccati e Regole. " +
+                    "Sul riquadro Posta e sulla campanella compare quante email hai da leggere. " +
+                    "In basso la barra porta a Rubrica, Domini, Account e Guida."
             ),
+            step(
+                "Il tuo nome",
+                "Alla prima apertura l'app ti chiede come ti chiami, così il saluto è il tuo. " +
+                    "Resta solo sul telefono. Per cambiarlo: menu Account → " +
+                    "\"Cambia il nome del saluto\".",
+                "Cambia il nome"
+            ) { finish() },
             step(
                 "La frase del giorno",
                 "All'apertura compare una frase diversa ogni giorno. La \"✕\" la nasconde " +
@@ -254,6 +262,23 @@ class GuideActivity : AppCompatActivity() {
                 "L'app controlla la posta ogni 15 minuti: è il minimo consentito da Android. " +
                     "Se le notifiche non arrivano, togli l'app dal risparmio energetico nelle " +
                     "impostazioni del telefono."
+            ),
+
+            step(
+                "La blacklist dei mittenti",
+                "Per bloccare chi ti scrive sempre: nella posta tieni premuto sui messaggi " +
+                    "da bloccare, poi tocca il divieto in alto. Scegli \"Blocca ed elimina\" " +
+                    "per cestinare subito anche quelli già arrivati, oppure \"Solo blocca\". " +
+                    "Da lì in avanti la loro posta finisce nel Cestino appena arriva.\n\n" +
+                    "Anche toccando il mittente di una email trovi \"Aggiungi alla blacklist\".",
+                "Apri i bloccati"
+            ) { open(BlacklistActivity::class.java) },
+            step(
+                "Togliere un mittente dalla blacklist",
+                "Il riquadro \"Bloccati\" nella schermata iniziale mostra l'elenco. " +
+                    "Tocca un indirizzo e scegli \"Togli dalla blacklist\": torna a consegnare " +
+                    "in posta in arrivo. Dal menu puoi anche aggiungere un indirizzo a mano " +
+                    "o svuotare tutto l'elenco."
             ),
 
             GuideItem.Section("Se qualcosa non torna"),

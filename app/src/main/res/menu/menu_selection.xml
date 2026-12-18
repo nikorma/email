@@ -6,6 +6,11 @@
         android:title="Seleziona tutti"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_blacklist_selected"
+        android:icon="@drawable/ic_block"
+        android:title="Blocca questi mittenti"
+        app:showAsAction="ifRoom" />
+    <item
         android:id="@+id/action_delete_selected"
         android:icon="@drawable/ic_delete"
         android:title="Elimina selezionati"

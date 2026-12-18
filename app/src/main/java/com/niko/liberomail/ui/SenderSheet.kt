@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import com.niko.liberomail.data.BlacklistStore
 import com.niko.liberomail.data.ContactStore
 import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.data.MailRule
@@ -63,6 +64,21 @@ object SenderSheet {
             items.add(ActionPanel.Action("Disiscriviti da questa mailing list") { onUnsubscribe() })
         }
 
+        val blacklist = BlacklistStore(context)
+        if (blacklist.contains(address)) {
+            items.add(ActionPanel.Action("Togli dalla blacklist") {
+                blacklist.remove(address)
+                toast(context, "$address sbloccato")
+                onChanged?.invoke()
+            })
+        } else {
+            items.add(ActionPanel.Action("Aggiungi alla blacklist") {
+                blacklist.add(address)
+                toast(context, "$address aggiunto alla blacklist")
+                onChanged?.invoke()
+            })
+        }
+
         items.add(ActionPanel.Action("Aggiungi alla rubrica") {
             ContactStore(context).addContact(message.contact, address)
             toast(context, "Contatto aggiunto alla rubrica")
@@ -86,11 +102,16 @@ object SenderSheet {
             NewsletterPolicyStore.Policy.UNSUBSCRIBED -> "Impostato: disiscritto"
         }
 
+        val statoFinale = if (blacklist.contains(address)) {
+            if (stato.isBlank()) "Mittente bloccato: la sua posta va nel Cestino"
+            else "$stato · mittente bloccato"
+        } else stato
+
         ActionPanel.show(
             context = context,
             title = message.contact,
             subtitle = address,
-            state = stato.ifBlank { null },
+            state = statoFinale.ifBlank { null },
             actions = items
         )
     }

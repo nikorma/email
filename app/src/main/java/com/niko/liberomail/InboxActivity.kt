@@ -442,6 +442,78 @@ class InboxActivity : AppCompatActivity() {
         )
     }
 
+    /**
+     * Blocca i mittenti dei messaggi selezionati: da quel momento la loro
+     * posta finisce nel Cestino appena arriva.
+     */
+    private fun confirmBlacklistSelected() {
+        val uids = adapter.selectedUids().toSet()
+        if (uids.isEmpty()) return
+
+        val indirizzi = fullList
+            .filter { uids.contains(it.uid) }
+            .map { it.address.ifBlank { it.contact } }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        if (indirizzi.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setMessage("Non sono riuscito a leggere gli indirizzi dei messaggi scelti.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+
+        val elenco = indirizzi.take(8).joinToString("\n• ", prefix = "• ")
+        val extra = if (indirizzi.size > 8) "\n… e altri ${indirizzi.size - 8}" else ""
+
+        AlertDialog.Builder(this)
+            .setTitle("Bloccare ${indirizzi.size} mittenti?")
+            .setMessage(
+                "$elenco$extra\n\nLa loro posta andrà nel Cestino appena arriva. " +
+                    "Puoi toglierli quando vuoi dalla schermata Bloccati."
+            )
+            .setPositiveButton("Blocca ed elimina") { _, _ ->
+                applyBlacklist(indirizzi, uids.toList())
+            }
+            .setNeutralButton("Solo blocca") { _, _ ->
+                applyBlacklist(indirizzi, emptyList())
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    private fun applyBlacklist(indirizzi: List<String>, daEliminare: List<Long>) {
+        com.niko.liberomail.data.BlacklistStore(this).addAll(indirizzi)
+        adapter.exitSelection()
+
+        if (daEliminare.isEmpty()) {
+            android.widget.Toast.makeText(
+                this,
+                "${indirizzi.size} mittenti bloccati",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            loadMail(showSpinner = true)
+            return
+        }
+
+        binding.progress.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val ok = runCatching {
+                withContext(Dispatchers.IO) {
+                    client().deleteMessages(currentFolder.fullName, daEliminare)
+                }
+            }.getOrDefault(false)
+            binding.progress.visibility = View.GONE
+            android.widget.Toast.makeText(
+                this@InboxActivity,
+                if (ok) "${indirizzi.size} mittenti bloccati e messaggi cestinati"
+                else "Mittenti bloccati, ma i messaggi non sono stati cestinati",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            loadMail(showSpinner = true)
+        }
+    }
+
     private fun openSearch() {
         startActivity(Intent(this, SearchActivity::class.java).apply {
             putExtra(SearchActivity.EXTRA_FOLDER, currentFolder.fullName)
@@ -538,6 +610,10 @@ class InboxActivity : AppCompatActivity() {
             R.id.action_logout -> { logout(); true }
             R.id.action_select_all -> { adapter.selectAllVisible(); true }
             R.id.action_delete_selected -> { confirmDeleteSelected(); true }
+            R.id.action_blacklist_selected -> { confirmBlacklistSelected(); true }
+            R.id.action_blacklist -> {
+                startActivity(Intent(this, BlacklistActivity::class.java)); true
+            }
             else -> super.onOptionsItemSelected(item)
         }
     }
