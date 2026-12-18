@@ -82,6 +82,9 @@ class InboxAdapter(
                 )
             } else ""
 
+            binding.tvClip.visibility =
+                if (item.hasAttachments) View.VISIBLE else View.GONE
+
             // Non letti: testo marcato, barra blu, sfondo bianco pieno.
             // Letti: testo normale, nessuna barra, sfondo leggermente grigio.
             if (item.seen) {

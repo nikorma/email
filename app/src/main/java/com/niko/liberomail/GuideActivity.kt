@@ -170,6 +170,28 @@ class GuideActivity : AppCompatActivity() {
                 "Apri la rubrica"
             ) { open(RubricaActivity::class.java) },
 
+            step(
+                "Gli allegati di un messaggio",
+                "Nella lista, i messaggi con allegati hanno la graffetta 📎 accanto alla data. " +
+                    "Aprendo il messaggio, sotto l'intestazione compaiono le pastiglie con " +
+                    "nome e peso di ogni file. Tocca una pastiglia e scegli: \"Apri\" lo " +
+                    "mostra con l'app adatta, \"Salva nei Download\" lo mette nella cartella " +
+                    "Download del telefono, \"Condividi\" lo manda a un'altra app."
+            ),
+            step(
+                "Allegare documenti a un messaggio",
+                "In Scrivi, il pulsante \"Allega un documento\" apre i file del telefono: " +
+                    "puoi sceglierne anche più di uno insieme. Le pastiglie sotto mostrano " +
+                    "cosa stai per inviare, e toccandone una la togli. " +
+                    "Oltre i 25 MB complessivi molti server rifiutano l'invio.",
+                "Scrivi una email"
+            ) { open(ComposeActivity::class.java) },
+            step(
+                "Inoltrare con gli allegati",
+                "Quando inoltri un messaggio con allegati, l'app chiede se vuoi portarli " +
+                    "con te: li scarica e li aggiunge al messaggio nuovo."
+            ),
+
             GuideItem.Section("Fare pulizia"),
 
             step(

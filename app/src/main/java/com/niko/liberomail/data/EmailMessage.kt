@@ -20,6 +20,8 @@ data class EmailMessage(
     val unsubscribeUrl: String? = null,
     val unsubscribeMailto: String? = null,
     val oneClickUnsub: Boolean = false,
+    /** true se il messaggio porta con sé dei file allegati. */
+    val hasAttachments: Boolean = false,
     val senderCheck: SenderCheck = SenderCheck()
 ) : Serializable {
 

@@ -6,6 +6,7 @@ import com.niko.liberomail.data.MailFolder
 import com.niko.liberomail.data.MailRule
 import com.niko.liberomail.data.Newsletter
 import com.niko.liberomail.data.AttachmentInfo
+import com.niko.liberomail.data.AttachmentRef
 import com.niko.liberomail.data.PendingReply
 import com.niko.liberomail.data.SearchCriteria
 import com.niko.liberomail.data.Subscription
@@ -170,6 +171,8 @@ class MailClient(
                     val fp = javax.mail.FetchProfile().apply {
                         add(javax.mail.FetchProfile.Item.ENVELOPE)
                         add(javax.mail.FetchProfile.Item.FLAGS)
+                        // struttura del messaggio: serve per la graffetta
+                        add(javax.mail.FetchProfile.Item.CONTENT_INFO)
                         add(javax.mail.UIDFolder.FetchProfileItem.UID)
                     }
                     folder.fetch(messages, fp)
@@ -201,7 +204,8 @@ class MailClient(
                                 subject = subject,
                                 dateMillis = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L,
                                 seen = msg.isSet(Flags.Flag.SEEN),
-                                outgoing = isSent
+                                outgoing = isSent,
+                                hasAttachments = hasAttachment(msg)
                             )
                         )
                     }
@@ -328,15 +332,12 @@ class MailClient(
     private fun hasAttachment(msg: Message): Boolean {
         return try {
             if (!msg.isMimeType("multipart/*")) return false
-            val mp = msg.content as? Multipart ?: return false
-            for (i in 0 until mp.count) {
-                val bp = mp.getBodyPart(i)
-                val disp = bp.disposition
-                if (disp != null && disp.equals(Part.ATTACHMENT, true)) return true
-                if (!bp.fileName.isNullOrBlank()) return true
-            }
-            false
+            val trovati = ArrayList<AttachmentRef>()
+            walkAttachments(msg, "", trovati)
+            trovati.isNotEmpty()
         } catch (_: Exception) {
+            false
+        } catch (_: OutOfMemoryError) {
             false
         }
     }
@@ -1120,8 +1121,144 @@ class MailClient(
     // ---------- Allegati ----------
 
     /**
-     * Elenco degli allegati della cartella. Legge la struttura dei messaggi
-     * senza scaricarne il contenuto, quindi resta abbastanza leggero.
+     * Percorre tutte le parti del messaggio, anche annidate, e raccoglie
+     * gli allegati veri. Le immagini incorporate nel testo (quelle con
+     * Content-ID, tipiche delle firme e delle newsletter) restano fuori:
+     * si vedono gia' dentro al messaggio.
+     */
+    private fun walkAttachments(
+        part: Part,
+        path: String,
+        out: MutableList<AttachmentRef>,
+        depth: Int = 0
+    ) {
+        if (depth > 8 || out.size > 60) return
+
+        val nome = try { decode(part.fileName) } catch (_: Exception) { null }
+        val tipo = try {
+            (part.contentType ?: "").substringBefore(';').trim().lowercase()
+        } catch (_: Exception) { "" }
+
+        // Un messaggio allegato (.eml) e' un allegato, non si entra dentro
+        if (tipo.startsWith("message/rfc822")) {
+            if (path.isNotEmpty()) {
+                out.add(
+                    AttachmentRef(
+                        partPath = path,
+                        fileName = nome ?: "messaggio-allegato.eml",
+                        mimeType = tipo,
+                        sizeBytes = try { part.size } catch (_: Exception) { -1 }
+                    )
+                )
+            }
+            return
+        }
+
+        if (tipo.startsWith("multipart/")) {
+            val mp = try { part.content as? Multipart } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) { null } ?: return
+            val count = try { mp.count } catch (_: Exception) { 0 }
+            for (i in 0 until count) {
+                val figlio = try { mp.getBodyPart(i) } catch (_: Exception) { null } ?: continue
+                val figlioPath = if (path.isEmpty()) "${i + 1}" else "$path.${i + 1}"
+                walkAttachments(figlio, figlioPath, out, depth + 1)
+            }
+            return
+        }
+
+        if (path.isEmpty()) return
+
+        val disp = try { part.disposition } catch (_: Exception) { null }
+        val allegato = (disp != null && disp.equals(Part.ATTACHMENT, true)) ||
+            !nome.isNullOrBlank()
+        if (!allegato) return
+
+        // Immagine incorporata nel corpo: non la mostriamo come allegato
+        val cid = try { part.getHeader("Content-ID")?.firstOrNull() } catch (_: Exception) { null }
+        val inline = disp != null && disp.equals(Part.INLINE, true)
+        if (inline && !cid.isNullOrBlank() && tipo.startsWith("image/")) return
+
+        out.add(
+            AttachmentRef(
+                partPath = path,
+                fileName = nome ?: "allegato",
+                mimeType = tipo.ifBlank { "application/octet-stream" },
+                sizeBytes = try { part.size } catch (_: Exception) { -1 }
+            )
+        )
+    }
+
+    /** Ritrova una parte dal suo percorso, es. "1.3". */
+    private fun partAt(msg: Message, path: String): Part? {
+        var corrente: Part = msg
+        for (seg in path.split('.')) {
+            val idx = seg.toIntOrNull() ?: return null
+            val mp = try { corrente.content as? Multipart } catch (_: Exception) {
+                null
+            } ?: return null
+            if (idx - 1 !in 0 until mp.count) return null
+            corrente = mp.getBodyPart(idx - 1)
+        }
+        return corrente
+    }
+
+    /** Gli allegati di un singolo messaggio, per la schermata di lettura. */
+    fun listAttachmentsOf(folderName: String, uid: Long): List<AttachmentRef> =
+        withStore { store ->
+            val folder = store.getFolder(folderName)
+            if (!folder.exists()) {
+                emptyList()
+            } else {
+                folder.open(Folder.READ_ONLY)
+                try {
+                    val msg = (folder as javax.mail.UIDFolder).getMessageByUID(uid)
+                        ?: return@withStore emptyList()
+                    val out = ArrayList<AttachmentRef>()
+                    try {
+                        walkAttachments(msg, "", out)
+                    } catch (_: Exception) {
+                    } catch (_: OutOfMemoryError) {
+                    }
+                    out
+                } finally {
+                    try { folder.close(false) } catch (_: Exception) {}
+                }
+            }
+        }
+
+    /** Scarica una parte nel file indicato. Restituisce i byte scritti. */
+    fun saveAttachmentPart(
+        folderName: String,
+        uid: Long,
+        partPath: String,
+        destination: java.io.File
+    ): Long = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) {
+            0L
+        } else {
+            folder.open(Folder.READ_ONLY)
+            try {
+                val msg = (folder as javax.mail.UIDFolder).getMessageByUID(uid)
+                    ?: return@withStore 0L
+                val part = partAt(msg, partPath) ?: return@withStore 0L
+                var scritti = 0L
+                part.inputStream.use { input ->
+                    destination.outputStream().use { output ->
+                        scritti = input.copyTo(output, 64 * 1024)
+                    }
+                }
+                scritti
+            } finally {
+                try { folder.close(false) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /**
+     * Elenco degli allegati di tutta la cartella, per l'archivio.
+     * Si legge la struttura dei messaggi (BODYSTRUCTURE), non il contenuto.
      */
     fun listAttachments(
         folderName: String,
@@ -1142,6 +1279,7 @@ class MailClient(
                     val messages = folder.getMessages(start, total)
                     folder.fetch(messages, javax.mail.FetchProfile().apply {
                         add(javax.mail.FetchProfile.Item.ENVELOPE)
+                        add(javax.mail.FetchProfile.Item.CONTENT_INFO)
                         add(javax.mail.FetchProfile.Item.SIZE)
                         add(javax.mail.UIDFolder.FetchProfileItem.UID)
                     })
@@ -1152,32 +1290,27 @@ class MailClient(
                     for (msg in messages) {
                         try {
                             if (!msg.isMimeType("multipart/*")) continue
-                            val dimensione = try { msg.size } catch (_: Exception) { 0 }
-                            if (dimensione in 1 until 20_000) continue
 
-                            val mp = msg.content as? Multipart ?: continue
+                            val parti = ArrayList<AttachmentRef>()
+                            walkAttachments(msg, "", parti)
+                            if (parti.isEmpty()) continue
+
                             val uid = uidFolder.getUID(msg)
                             val oggetto = decode(msg.subject) ?: "(senza oggetto)"
                             val contatto = if (isSent) formatRecipient(msg) else formatFrom(msg)
                             val data = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L
 
-                            for (i in 0 until mp.count) {
-                                val bp = mp.getBodyPart(i)
-                                val nome = try { decode(bp.fileName) } catch (_: Exception) { null }
-                                val disp = bp.disposition
-                                val isAllegato = (disp != null && disp.equals(Part.ATTACHMENT, true)) ||
-                                    !nome.isNullOrBlank()
-                                if (!isAllegato) continue
-
+                            for (a in parti) {
                                 risultato.add(
                                     AttachmentInfo(
                                         uid = uid,
-                                        fileName = nome ?: "allegato",
-                                        mimeType = (bp.contentType ?: "").substringBefore(';').trim(),
-                                        sizeBytes = try { bp.size } catch (_: Exception) { -1 },
+                                        fileName = a.fileName,
+                                        mimeType = a.mimeType,
+                                        sizeBytes = a.sizeBytes,
                                         subject = oggetto,
                                         contact = contatto,
-                                        dateMillis = data
+                                        dateMillis = data,
+                                        partPath = a.partPath
                                     )
                                 )
                             }
@@ -1193,7 +1326,7 @@ class MailClient(
         }
     }
 
-    /** Salva un allegato in un file locale. Restituisce i byte scritti. */
+    /** Salva un allegato cercandolo per nome. Resta per compatibilita'. */
     fun saveAttachment(
         folderName: String,
         uid: Long,
@@ -1208,18 +1341,16 @@ class MailClient(
             try {
                 val msg = (folder as javax.mail.UIDFolder).getMessageByUID(uid)
                     ?: return@withStore 0L
-                val mp = msg.content as? Multipart ?: return@withStore 0L
+                val parti = ArrayList<AttachmentRef>()
+                walkAttachments(msg, "", parti)
+                val trovata = parti.firstOrNull { it.fileName == fileName }
+                    ?: return@withStore 0L
+                val part = partAt(msg, trovata.partPath) ?: return@withStore 0L
                 var scritti = 0L
-                for (i in 0 until mp.count) {
-                    val bp = mp.getBodyPart(i)
-                    val nome = try { decode(bp.fileName) } catch (_: Exception) { null }
-                    if (nome != fileName) continue
-                    bp.inputStream.use { input ->
-                        destination.outputStream().use { output ->
-                            scritti = input.copyTo(output)
-                        }
+                part.inputStream.use { input ->
+                    destination.outputStream().use { output ->
+                        scritti = input.copyTo(output, 64 * 1024)
                     }
-                    break
                 }
                 scritti
             } finally {
@@ -1236,8 +1367,18 @@ class MailClient(
         fetchMessages("INBOX", isSent = false, limit = limit, rules = rules)
             .filter { it.uid > sinceUid }
 
-    /** Invia un'email via SMTP. [to] può contenere più indirizzi separati da virgola. */
-    fun sendEmail(to: String, subject: String, body: String, cc: String = "") {
+    /**
+     * Invia un'email via SMTP. [to] può contenere più indirizzi separati da virgola.
+     * [attachments] sono file già presenti sul telefono: vengono allegati
+     * mantenendo nome ed estensione.
+     */
+    fun sendEmail(
+        to: String,
+        subject: String,
+        body: String,
+        cc: String = "",
+        attachments: List<java.io.File> = emptyList()
+    ) {
         val useSsl = smtpPort == 465
         val props = Properties().apply {
             if (useSsl) {
@@ -1268,7 +1409,28 @@ class MailClient(
             msg.setRecipients(Message.RecipientType.CC, InternetAddress.parse(cc, false))
         }
         msg.subject = MimeUtility.encodeText(subject, "UTF-8", null)
-        msg.setText(body, "UTF-8")
+
+        if (attachments.isEmpty()) {
+            msg.setText(body, "UTF-8")
+        } else {
+            val multipart = javax.mail.internet.MimeMultipart("mixed")
+
+            val testo = javax.mail.internet.MimeBodyPart()
+            testo.setText(body, "UTF-8")
+            multipart.addBodyPart(testo)
+
+            for (file in attachments) {
+                if (!file.exists()) continue
+                val parte = javax.mail.internet.MimeBodyPart()
+                parte.dataHandler = javax.activation.DataHandler(SorgenteFile(file))
+                parte.fileName = MimeUtility.encodeText(file.name, "UTF-8", null)
+                parte.disposition = Part.ATTACHMENT
+                multipart.addBodyPart(parte)
+            }
+
+            msg.setContent(multipart)
+        }
+
         msg.sentDate = Date()
 
         val transport = session.getTransport(if (useSsl) "smtps" else "smtp")
@@ -1277,6 +1439,52 @@ class MailClient(
             transport.sendMessage(msg, msg.allRecipients)
         } finally {
             try { transport.close() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Sorgente dati per un file del telefono da allegare. Scritta a mano
+     * perché la porta Android di JavaMail non porta con sé la lettura
+     * dei file di sistema.
+     */
+    private class SorgenteFile(
+        private val file: java.io.File
+    ) : javax.activation.DataSource {
+
+        override fun getInputStream(): java.io.InputStream = file.inputStream()
+
+        override fun getOutputStream(): java.io.OutputStream =
+            throw UnsupportedOperationException("sola lettura")
+
+        override fun getName(): String = file.name
+
+        override fun getContentType(): String {
+            val ext = file.extension.lowercase()
+            val dalSistema = try {
+                android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            } catch (_: Throwable) { null }
+            return dalSistema ?: when (ext) {
+                "pdf" -> "application/pdf"
+                "jpg", "jpeg" -> "image/jpeg"
+                "png" -> "image/png"
+                "gif" -> "image/gif"
+                "webp" -> "image/webp"
+                "txt" -> "text/plain"
+                "csv" -> "text/csv"
+                "zip" -> "application/zip"
+                "doc" -> "application/msword"
+                "docx" ->
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                "xls" -> "application/vnd.ms-excel"
+                "xlsx" ->
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                "ppt" -> "application/vnd.ms-powerpoint"
+                "pptx" ->
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                "mp3" -> "audio/mpeg"
+                "mp4" -> "video/mp4"
+                else -> "application/octet-stream"
+            }
         }
     }
 

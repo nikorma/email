@@ -63,5 +63,7 @@ data class AttachmentInfo(
     val sizeBytes: Int,
     val subject: String,
     val contact: String,
-    val dateMillis: Long
+    val dateMillis: Long,
+    /** Posizione della parte MIME dentro al messaggio, es. "1.3". */
+    val partPath: String = ""
 ) : Serializable

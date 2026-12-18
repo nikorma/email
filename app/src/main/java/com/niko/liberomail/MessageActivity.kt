@@ -10,12 +10,15 @@ import android.view.View
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.niko.liberomail.data.AttachmentRef
 import com.niko.liberomail.data.CredentialStore
 import com.niko.liberomail.databinding.ActivityMessageBinding
 import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.mail.MailClient
 import com.niko.liberomail.ui.ActionPanel
 import com.niko.liberomail.ui.SenderSheet
+import com.niko.liberomail.util.FileTools
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,6 +31,7 @@ class MessageActivity : AppCompatActivity() {
     private var current: EmailMessage? = null
     private var folderName: String = "INBOX"
     private var isSent: Boolean = false
+    private var allegati: List<AttachmentRef> = emptyList()
 
     private fun client() =
         MailClient(store.imapHost, store.imapPort, store.email, store.password,
@@ -101,6 +105,7 @@ class MessageActivity : AppCompatActivity() {
                 } else ""
 
                 showSecurityBanner(msg)
+                loadAttachments()
 
                 binding.avatar.text = initialOf(msg.contact)
                 binding.avatar.backgroundTintList =
@@ -129,6 +134,125 @@ class MessageActivity : AppCompatActivity() {
                 binding.webView.loadData(
                     "Impossibile leggere il messaggio.\n\n$motivo", "text/plain", "UTF-8"
                 )
+            }
+        }
+    }
+
+    // ---------- Allegati ----------
+
+    /**
+     * Cerca gli allegati del messaggio aperto e li mostra come pastiglie
+     * sotto l'intestazione. La ricerca gira a parte per non far aspettare
+     * la lettura del testo.
+     */
+    private fun loadAttachments() {
+        binding.boxAttachments.visibility = View.GONE
+        binding.rowAttachments.removeAllViews()
+
+        lifecycleScope.launch {
+            val lista = runCatching {
+                kotlinx.coroutines.withTimeout(45_000) {
+                    withContext(Dispatchers.IO) { client().listAttachmentsOf(folderName, uid) }
+                }
+            }.getOrDefault(emptyList())
+
+            allegati = lista
+            if (lista.isEmpty()) return@launch
+
+            binding.tvAttachmentsTitle.text = when (lista.size) {
+                1 -> "1 allegato"
+                else -> "${lista.size} allegati"
+            }
+
+            for (a in lista) {
+                val chip = com.niko.liberomail.databinding.ItemAttachmentChipBinding
+                    .inflate(layoutInflater, binding.rowAttachments, false)
+                chip.tvName.text = a.fileName
+                chip.tvSize.text = a.readableSize.ifBlank { a.kind }
+                chip.tvKind.text = a.kind
+                chip.chipCard.setOnClickListener { showAttachmentActions(a) }
+                binding.rowAttachments.addView(chip.root)
+            }
+
+            binding.boxAttachments.visibility = View.VISIBLE
+            binding.boxAttachments.alpha = 0f
+            binding.boxAttachments.animate().alpha(1f).setDuration(260).start()
+        }
+    }
+
+    private fun showAttachmentActions(a: AttachmentRef) {
+        ActionPanel.show(
+            context = this,
+            title = a.fileName,
+            subtitle = listOf(a.readableSize, a.mimeType)
+                .filter { it.isNotBlank() }.joinToString(" · "),
+            state = "Il file viene scaricato dal server e poi aperto, " +
+                "salvato nei Download o inviato ad un'altra app.",
+            actions = listOf(
+                ActionPanel.Action("Apri") { download(a, Azione.APRI) },
+                ActionPanel.Action("Salva nei Download") { download(a, Azione.SALVA) },
+                ActionPanel.Action("Condividi") { download(a, Azione.CONDIVIDI) }
+            )
+        )
+    }
+
+    private enum class Azione { APRI, SALVA, CONDIVIDI }
+
+    private fun download(a: AttachmentRef, azione: Azione) {
+        binding.progress.visibility = View.VISIBLE
+        android.widget.Toast.makeText(
+            this, "Scarico ${a.fileName}…", android.widget.Toast.LENGTH_SHORT
+        ).show()
+
+        lifecycleScope.launch {
+            val file = FileTools.freshFile(this@MessageActivity, a.fileName)
+            val scritti = runCatching {
+                kotlinx.coroutines.withTimeout(180_000) {
+                    withContext(Dispatchers.IO) {
+                        client().saveAttachmentPart(folderName, uid, a.partPath, file)
+                    }
+                }
+            }.getOrDefault(0L)
+            binding.progress.visibility = View.GONE
+
+            if (scritti <= 0L) {
+                android.widget.Toast.makeText(
+                    this@MessageActivity,
+                    "Non è stato possibile scaricare l'allegato",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                runCatching { file.delete() }
+                return@launch
+            }
+
+            when (azione) {
+                Azione.APRI -> {
+                    if (!FileTools.open(this@MessageActivity, file, a.mimeType)) {
+                        android.widget.Toast.makeText(
+                            this@MessageActivity,
+                            "Nessuna app sul telefono apre i file ${a.kind}. " +
+                                "Il file è pronto: prova \"Salva nei Download\".",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                Azione.SALVA -> {
+                    val nome = FileTools.copyToDownloads(this@MessageActivity, file, a.mimeType)
+                    android.widget.Toast.makeText(
+                        this@MessageActivity,
+                        if (nome != null) "Salvato nei Download: $nome"
+                        else "Salvato nella cartella dell'app: ${file.name}",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+                Azione.CONDIVIDI -> {
+                    if (!FileTools.share(this@MessageActivity, file, a.mimeType)) {
+                        android.widget.Toast.makeText(
+                            this@MessageActivity, "Condivisione non riuscita",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
             }
         }
     }
@@ -209,12 +333,65 @@ class MessageActivity : AppCompatActivity() {
     /** Inoltra il messaggio: destinatario da scegliere, testo già pronto. */
     private fun forward() {
         val msg = current ?: return
+
+        if (allegati.isEmpty()) {
+            openForward(msg, emptyList())
+            return
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Inoltrare anche gli allegati?")
+            .setMessage(
+                "Il messaggio ha ${allegati.size} " +
+                    (if (allegati.size == 1) "allegato" else "allegati") +
+                    ". Posso scaricarli e allegarli al messaggio che stai per inoltrare."
+            )
+            .setPositiveButton("Sì, con gli allegati") { _, _ -> forwardWithAttachments(msg) }
+            .setNeutralButton("Solo il testo") { _, _ -> openForward(msg, emptyList()) }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    private fun forwardWithAttachments(msg: EmailMessage) {
+        binding.progress.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val percorsi = ArrayList<String>()
+            for (a in allegati) {
+                val file = FileTools.freshFile(this@MessageActivity, a.fileName)
+                val scritti = runCatching {
+                    kotlinx.coroutines.withTimeout(180_000) {
+                        withContext(Dispatchers.IO) {
+                            client().saveAttachmentPart(folderName, uid, a.partPath, file)
+                        }
+                    }
+                }.getOrDefault(0L)
+                if (scritti > 0L) percorsi.add(file.absolutePath) else runCatching { file.delete() }
+            }
+            binding.progress.visibility = View.GONE
+
+            if (percorsi.isEmpty()) {
+                android.widget.Toast.makeText(
+                    this@MessageActivity,
+                    "Allegati non scaricati: inoltro solo il testo",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+            openForward(msg, percorsi)
+        }
+    }
+
+    private fun openForward(msg: EmailMessage, percorsi: List<String>) {
         val subject =
             if (msg.subject.startsWith("Fwd:", true)) msg.subject else "Fwd: ${msg.subject}"
 
         startActivity(Intent(this, ComposeActivity::class.java).apply {
             putExtra(ComposeActivity.EXTRA_SUBJECT, subject)
             putExtra(ComposeActivity.EXTRA_BODY, quoted(msg))
+            if (percorsi.isNotEmpty()) {
+                putStringArrayListExtra(
+                    ComposeActivity.EXTRA_ATTACHMENTS, ArrayList(percorsi)
+                )
+            }
         })
     }
 

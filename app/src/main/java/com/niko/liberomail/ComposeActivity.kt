@@ -15,6 +15,8 @@ import com.niko.liberomail.data.ContactStore
 import com.niko.liberomail.data.CredentialStore
 import com.niko.liberomail.databinding.ActivityComposeBinding
 import com.niko.liberomail.mail.MailClient
+import com.niko.liberomail.util.FileTools
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +43,44 @@ class ComposeActivity : AppCompatActivity() {
             }
         }
 
+    /** Documenti scelti dall'utente, già copiati nella cartella dell'app. */
+    private val allegati = mutableListOf<File>()
+
+    /** Scelta di uno o più documenti dalla memoria del telefono. */
+    private val pickDocuments =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            if (res.resultCode != RESULT_OK) return@registerForActivityResult
+            val data = res.data ?: return@registerForActivityResult
+
+            val uris = mutableListOf<android.net.Uri>()
+            data.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+            }
+            data.data?.let { if (uris.isEmpty()) uris.add(it) }
+
+            var troppoGrandi = 0
+            for (uri in uris) {
+                val file = FileTools.importFromUri(this, uri)
+                if (file == null) troppoGrandi++ else allegati.add(file)
+            }
+
+            if (troppoGrandi > 0) {
+                AlertDialog.Builder(this)
+                    .setTitle("Documento non allegato")
+                    .setMessage(
+                        if (troppoGrandi == 1)
+                            "Un documento non è stato allegato: supera i 25 MB consentiti " +
+                                "dai server di posta, oppure non è leggibile."
+                        else
+                            "$troppoGrandi documenti non sono stati allegati: superano i " +
+                                "25 MB consentiti dai server di posta, oppure non sono leggibili."
+                    )
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+            refreshAttachments()
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityComposeBinding.inflate(layoutInflater)
@@ -54,6 +94,7 @@ class ComposeActivity : AppCompatActivity() {
         binding.btnRubrica.setOnClickListener { pickFromRubrica() }
         binding.btnPhone.setOnClickListener { pickFromPhone() }
         binding.btnToggleCc.setOnClickListener { toggleCc() }
+        binding.btnAttach.setOnClickListener { chooseDocuments() }
 
         prefill()
     }
@@ -66,6 +107,12 @@ class ComposeActivity : AppCompatActivity() {
             binding.etBody.setText(it)
             binding.etBody.setSelection(0)
         }
+        intent.getStringArrayListExtra(EXTRA_ATTACHMENTS)?.forEach { path ->
+            val f = File(path)
+            if (f.exists() && f.length() > 0) allegati.add(f)
+        }
+        refreshAttachments()
+
         val cc = intent.getStringExtra(EXTRA_CC).orEmpty()
         if (cc.isNotBlank()) {
             binding.etCc.setText(cc)
@@ -120,6 +167,75 @@ class ComposeActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- Allegati ----------
+
+    private fun chooseDocuments() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        try {
+            pickDocuments.launch(intent)
+        } catch (_: Exception) {
+            Toast.makeText(
+                this, "Nessuna app per scegliere i file", Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun refreshAttachments() {
+        binding.rowAttachments.removeAllViews()
+
+        if (allegati.isEmpty()) {
+            binding.boxAttachments.visibility = View.GONE
+            binding.btnAttach.text = "Allega un documento"
+            return
+        }
+
+        val totale = allegati.sumOf { it.length() }
+        binding.tvAttachmentsTitle.text =
+            "${allegati.size} allegati · ${FileTools.readable(totale)} · tocca per togliere"
+        if (allegati.size == 1) {
+            binding.tvAttachmentsTitle.text =
+                "1 allegato · ${FileTools.readable(totale)} · tocca per toglierlo"
+        }
+
+        for (file in allegati.toList()) {
+            val chip = com.niko.liberomail.databinding.ItemAttachmentChipBinding
+                .inflate(layoutInflater, binding.rowAttachments, false)
+            chip.tvName.text = file.name
+            chip.tvSize.text = FileTools.readable(file.length())
+            chip.tvKind.text = file.extension.uppercase().take(5).ifBlank { "FILE" }
+            chip.chipCard.setOnClickListener { confirmRemove(file) }
+            binding.rowAttachments.addView(chip.root)
+        }
+
+        binding.boxAttachments.visibility = View.VISIBLE
+        binding.btnAttach.text = "Allega un altro documento"
+
+        if (totale > FileTools.MAX_ALLEGATO) {
+            Toast.makeText(
+                this,
+                "Gli allegati superano i 25 MB: molti server rifiutano l'invio",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun confirmRemove(file: File) {
+        AlertDialog.Builder(this)
+            .setTitle("Togliere ${file.name}?")
+            .setMessage("Non verrà allegato al messaggio.")
+            .setPositiveButton("Togli") { _, _ ->
+                allegati.remove(file)
+                runCatching { file.delete() }
+                refreshAttachments()
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu_compose, menu)
         return true
@@ -151,12 +267,16 @@ class ComposeActivity : AppCompatActivity() {
                     MailClient(
                         store.imapHost, store.imapPort, store.email, store.password,
                         store.smtpHost, store.smtpPort
-                    ).sendEmail(to, subject, body, cc)
+                    ).sendEmail(to, subject, body, cc, allegati.toList())
                 }
             }
             setSending(false)
             result.onSuccess {
-                Toast.makeText(this@ComposeActivity, "Email inviata", Toast.LENGTH_SHORT).show()
+                for (f in allegati) runCatching { f.delete() }
+                allegati.clear()
+                Toast.makeText(
+                    this@ComposeActivity, "Email inviata", Toast.LENGTH_SHORT
+                ).show()
                 finish()
             }.onFailure { e ->
                 AlertDialog.Builder(this@ComposeActivity)
@@ -173,6 +293,7 @@ class ComposeActivity : AppCompatActivity() {
         binding.etCc.isEnabled = !sending
         binding.etSubject.isEnabled = !sending
         binding.etBody.isEnabled = !sending
+        binding.btnAttach.isEnabled = !sending
     }
 
     companion object {
@@ -180,5 +301,8 @@ class ComposeActivity : AppCompatActivity() {
         const val EXTRA_CC = "extra_cc"
         const val EXTRA_SUBJECT = "extra_subject"
         const val EXTRA_BODY = "extra_body"
+
+        /** Percorsi dei file da allegare, usati da Inoltra. */
+        const val EXTRA_ATTACHMENTS = "extra_attachments"
     }
 }

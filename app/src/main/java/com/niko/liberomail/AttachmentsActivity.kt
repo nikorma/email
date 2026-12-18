@@ -130,7 +130,7 @@ class AttachmentsActivity : AppCompatActivity() {
             state = "${a.contact} · ${StorageActivity.formatBytes(a.sizeBytes.toLong())}" +
                 if (a.mimeType.isNotBlank()) " · ${a.mimeType}" else "",
             actions = listOf(
-                ActionPanel.Action("Salva sul telefono") { save(a, apri = false) },
+                ActionPanel.Action("Salva nei Download") { save(a, apri = false) },
                 ActionPanel.Action("Salva e apri") { save(a, apri = true) },
                 ActionPanel.Action("Apri il messaggio") {
                     startActivity(Intent(this, MessageActivity::class.java).apply {
@@ -153,7 +153,11 @@ class AttachmentsActivity : AppCompatActivity() {
             val scritti = runCatching {
                 withTimeout(120_000) {
                     withContext(Dispatchers.IO) {
-                        client().saveAttachment(folderName, a.uid, a.fileName, file)
+                        if (a.partPath.isNotBlank()) {
+                            client().saveAttachmentPart(folderName, a.uid, a.partPath, file)
+                        } else {
+                            client().saveAttachment(folderName, a.uid, a.fileName, file)
+                        }
                     }
                 }
             }.getOrDefault(0L)
@@ -166,13 +170,23 @@ class AttachmentsActivity : AppCompatActivity() {
                 return@launch
             }
 
-            Toast.makeText(
-                this@AttachmentsActivity,
-                "Salvato: ${file.name} (${StorageActivity.formatBytes(scritti)})",
-                Toast.LENGTH_LONG
-            ).show()
-
-            if (apri) openFile(file, a.mimeType)
+            if (apri) {
+                Toast.makeText(
+                    this@AttachmentsActivity,
+                    "Scaricato: ${file.name} (${StorageActivity.formatBytes(scritti)})",
+                    Toast.LENGTH_LONG
+                ).show()
+                openFile(file, a.mimeType)
+            } else {
+                val nome = com.niko.liberomail.util.FileTools
+                    .copyToDownloads(this@AttachmentsActivity, file, a.mimeType)
+                Toast.makeText(
+                    this@AttachmentsActivity,
+                    if (nome != null) "Salvato nei Download: $nome"
+                    else "Salvato nella cartella dell'app: ${file.name}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
