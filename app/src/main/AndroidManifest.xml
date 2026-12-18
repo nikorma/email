@@ -59,6 +59,12 @@
             android:parentActivityName=".InboxActivity" />
 
         <activity
+            android:name=".SearchActivity"
+            android:exported="false"
+            android:parentActivityName=".InboxActivity"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".GuideActivity"
             android:exported="false"
             android:parentActivityName=".HomeActivity" />

@@ -442,6 +442,14 @@ class InboxActivity : AppCompatActivity() {
         )
     }
 
+    private fun openSearch() {
+        startActivity(Intent(this, SearchActivity::class.java).apply {
+            putExtra(SearchActivity.EXTRA_FOLDER, currentFolder.fullName)
+            putExtra(SearchActivity.EXTRA_FOLDER_LABEL, currentFolder.displayName)
+            putExtra(SearchActivity.EXTRA_IS_SENT, currentFolder.isSent)
+        })
+    }
+
     private fun openMessage(email: EmailMessage) {
         startActivity(Intent(this, MessageActivity::class.java).apply {
             putExtra(MessageActivity.EXTRA_UID, email.uid)
@@ -471,6 +479,7 @@ class InboxActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
+            R.id.action_search -> { openSearch(); true }
             R.id.action_folders -> { showFolderPicker(); true }
             R.id.action_sort -> { showSortDialog(); true }
             R.id.action_filter_unread -> {

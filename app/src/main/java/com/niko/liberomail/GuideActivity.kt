@@ -107,7 +107,26 @@ class GuideActivity : AppCompatActivity() {
                     "Nel menu c'è \"Seleziona tutti\". Il cestino in alto le elimina in blocco."
             ),
 
+            step(
+                "Cercare nella casella",
+                "L'icona con la lente cerca sul server, quindi trova anche messaggi vecchi " +
+                    "mai scaricati sul telefono. Con \"Filtri avanzati\" puoi cercare per " +
+                    "mittente, parola nell'oggetto, solo non lette, solo con allegati, " +
+                    "più grandi di tot MB o degli ultimi tot giorni.",
+                "Apri la ricerca"
+            ) { open(SearchActivity::class.java) },
+
             GuideItem.Section("Il mittente"),
+
+            step(
+                "Mittente verificato o sospetto",
+                "Aprendo un messaggio, sopra il testo compare una fascia colorata: verde se il " +
+                    "dominio del mittente ha superato i controlli di autenticità, rossa se " +
+                    "qualcosa non torna, grigia se il server non ha lasciato esiti.\n\n" +
+                    "Toccala per sapere il perché. Segnala anche quando il nome mostrato non " +
+                    "corrisponde all'indirizzo vero o quando un link porta altrove rispetto a " +
+                    "quello che c'è scritto: sono i trucchi più usati nelle truffe."
+            ),
 
             step(
                 "Vedere e copiare l'indirizzo",

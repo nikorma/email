@@ -99,6 +99,8 @@ class MessageActivity : AppCompatActivity() {
                     )
                 } else ""
 
+                showSecurityBanner(msg)
+
                 binding.avatar.text = initialOf(msg.contact)
                 binding.avatar.backgroundTintList =
                     android.content.res.ColorStateList.valueOf(colorFor(msg.contact))
@@ -266,6 +268,51 @@ class MessageActivity : AppCompatActivity() {
 
     private fun splitAddresses(list: String): List<String> =
         list.split(',').map { it.trim() }.filter { it.isNotBlank() }
+
+    /** Mostra l'esito dei controlli di autenticita' del mittente. */
+    private fun showSecurityBanner(msg: com.niko.liberomail.data.EmailMessage) {
+        val check = msg.senderCheck
+        val banner = binding.tvSecurity
+        banner.visibility = View.VISIBLE
+
+        when (check.level) {
+            com.niko.liberomail.data.SenderCheck.Level.VERIFIED -> {
+                banner.setBackgroundColor(android.graphics.Color.parseColor("#E8F5E9"))
+                banner.setTextColor(android.graphics.Color.parseColor("#1B5E20"))
+                banner.text = "✓ ${check.title} · tocca per i dettagli"
+            }
+            com.niko.liberomail.data.SenderCheck.Level.SUSPICIOUS -> {
+                banner.setBackgroundColor(android.graphics.Color.parseColor("#FDECEA"))
+                banner.setTextColor(android.graphics.Color.parseColor("#B3261E"))
+                banner.text = "⚠ ${check.title} · tocca per i dettagli"
+            }
+            com.niko.liberomail.data.SenderCheck.Level.UNKNOWN -> {
+                banner.setBackgroundColor(android.graphics.Color.parseColor("#F3F0EC"))
+                banner.setTextColor(android.graphics.Color.parseColor("#6B5B50"))
+                banner.text = "• ${check.title} · tocca per i dettagli"
+            }
+        }
+
+        banner.setOnClickListener {
+            val testo = check.reasons.joinToString("\n\n• ", prefix = "• ")
+            val consiglio = when (check.level) {
+                com.niko.liberomail.data.SenderCheck.Level.SUSPICIOUS ->
+                    "\n\nNon inserire password o dati di pagamento partendo da questo messaggio, " +
+                        "e non aprire gli allegati se non aspettavi nulla."
+                com.niko.liberomail.data.SenderCheck.Level.UNKNOWN ->
+                    "\n\nL'assenza di verifiche è comune nella posta ordinaria: " +
+                        "non vuol dire che il messaggio sia falso, ma non c'è conferma."
+                else ->
+                    "\n\nLe verifiche confermano il dominio del mittente, " +
+                        "non il contenuto del messaggio."
+            }
+            AlertDialog.Builder(this)
+                .setTitle(check.title)
+                .setMessage(testo + consiglio)
+                .setPositiveButton("OK", null)
+                .show()
+        }
+    }
 
     private fun showSenderSheet() {
         val msg = current ?: return

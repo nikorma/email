@@ -5,6 +5,8 @@ import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.data.MailFolder
 import com.niko.liberomail.data.MailRule
 import com.niko.liberomail.data.Newsletter
+import com.niko.liberomail.data.SearchCriteria
+import com.niko.liberomail.data.SenderCheck
 import java.util.Date
 import java.util.Properties
 import javax.mail.Flags
@@ -211,6 +213,131 @@ class MailClient(
         }
     }
 
+    /**
+     * Ricerca sul server. A differenza del semplice scorrimento della lista,
+     * interroga l'intera cartella e permette criteri che i programmi di posta
+     * di solito non offrono: dimensione minima e presenza di allegati.
+     */
+    fun search(
+        folderName: String,
+        isSent: Boolean,
+        criteria: SearchCriteria,
+        max: Int = 200
+    ): List<EmailMessage> = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) {
+            emptyList()
+        } else {
+            folder.open(Folder.READ_ONLY)
+            try {
+                val termini = ArrayList<javax.mail.search.SearchTerm>()
+
+                if (criteria.text.isNotBlank()) {
+                    termini.add(
+                        javax.mail.search.OrTerm(
+                            arrayOf(
+                                javax.mail.search.SubjectTerm(criteria.text),
+                                javax.mail.search.FromStringTerm(criteria.text),
+                                javax.mail.search.BodyTerm(criteria.text)
+                            )
+                        )
+                    )
+                }
+                if (criteria.from.isNotBlank()) {
+                    termini.add(javax.mail.search.FromStringTerm(criteria.from))
+                }
+                if (criteria.subject.isNotBlank()) {
+                    termini.add(javax.mail.search.SubjectTerm(criteria.subject))
+                }
+                if (criteria.unreadOnly) {
+                    termini.add(
+                        javax.mail.search.FlagTerm(Flags(Flags.Flag.SEEN), false)
+                    )
+                }
+                if (criteria.minSizeMb > 0) {
+                    termini.add(
+                        javax.mail.search.SizeTerm(
+                            javax.mail.search.ComparisonTerm.GT,
+                            criteria.minSizeMb * 1_048_576
+                        )
+                    )
+                }
+                if (criteria.lastDays > 0) {
+                    val da = java.util.Calendar.getInstance().apply {
+                        add(java.util.Calendar.DAY_OF_YEAR, -criteria.lastDays)
+                    }.time
+                    termini.add(
+                        javax.mail.search.ReceivedDateTerm(
+                            javax.mail.search.ComparisonTerm.GE, da
+                        )
+                    )
+                }
+
+                val trovati: Array<Message> = when {
+                    termini.isEmpty() -> folder.messages
+                    termini.size == 1 -> folder.search(termini[0])
+                    else -> folder.search(javax.mail.search.AndTerm(termini.toTypedArray()))
+                }
+
+                if (trovati.isEmpty()) {
+                    emptyList()
+                } else {
+                    // I piu recenti per primi, poi ci fermiamo al tetto
+                    val selezionati = trovati.takeLast(max.coerceAtMost(trovati.size))
+
+                    val fp = javax.mail.FetchProfile().apply {
+                        add(javax.mail.FetchProfile.Item.ENVELOPE)
+                        add(javax.mail.FetchProfile.Item.FLAGS)
+                        add(javax.mail.FetchProfile.Item.SIZE)
+                        add(javax.mail.UIDFolder.FetchProfileItem.UID)
+                    }
+                    folder.fetch(selezionati.toTypedArray(), fp)
+
+                    val uidFolder = folder as javax.mail.UIDFolder
+                    selezionati.mapNotNull { msg ->
+                        try {
+                            if (criteria.withAttachments && !hasAttachment(msg)) return@mapNotNull null
+                            EmailMessage(
+                                uid = uidFolder.getUID(msg),
+                                contact = if (isSent) formatRecipient(msg) else formatFrom(msg),
+                                address = if (isSent) rawRecipient(msg) else fromRawAddress(msg),
+                                subject = decode(msg.subject) ?: "(senza oggetto)",
+                                dateMillis = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L,
+                                seen = msg.isSet(Flags.Flag.SEEN),
+                                outgoing = isSent,
+                                sizeBytes = try { msg.size } catch (_: Exception) { -1 }
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }.sortedByDescending { it.dateMillis }
+                }
+            } finally {
+                try { folder.close(false) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /**
+     * Vero se il messaggio ha allegati veri e propri. Si legge la struttura
+     * del messaggio, senza scaricarne il contenuto.
+     */
+    private fun hasAttachment(msg: Message): Boolean {
+        return try {
+            if (!msg.isMimeType("multipart/*")) return false
+            val mp = msg.content as? Multipart ?: return false
+            for (i in 0 until mp.count) {
+                val bp = mp.getBodyPart(i)
+                val disp = bp.disposition
+                if (disp != null && disp.equals(Part.ATTACHMENT, true)) return true
+                if (!bp.fileName.isNullOrBlank()) return true
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun fetchBody(folderName: String, isSent: Boolean, uid: Long): EmailMessage? = withStore { store ->
         val folder = store.getFolder(folderName)
         if (!folder.exists()) {
@@ -225,6 +352,7 @@ class MailClient(
                 } else {
                     val msgSize = try { msg.size } catch (_: Exception) { -1 }
                     val (html, isHtml) = extractRenderableBody(msg, msgSize)
+                    val check = checkSender(msg, html)
                     if (!isSent) msg.setFlag(Flags.Flag.SEEN, true)
 
                     val unsubRaw = try {
@@ -257,7 +385,8 @@ class MailClient(
                         unsubscribeUrl = unsubUrl,
                         unsubscribeMailto = unsubRaw?.let { extractUnsubMailto(it) },
                         oneClickUnsub = unsubUrl != null &&
-                            (unsubPost?.contains("one-click") == true)
+                            (unsubPost?.contains("one-click") == true),
+                        senderCheck = check
                     )
                 }
             } finally {
@@ -792,6 +921,142 @@ class MailClient(
     private fun formatRecipient(msg: Message): String {
         val to = try { msg.getRecipients(Message.RecipientType.TO) } catch (_: Exception) { null }
         return addressLabel(to?.firstOrNull()) ?: "(destinatario sconosciuto)"
+    }
+
+    /**
+     * Legge gli esiti di SPF, DKIM e DMARC lasciati dal server e confronta
+     * nome visualizzato, indirizzo reale e link del messaggio.
+     */
+    private fun checkSender(msg: Message, html: String): SenderCheck {
+        val motivi = ArrayList<String>()
+        var sospetto = false
+        var verificato = false
+
+        val intestazioni = buildString {
+            for (nome in listOf("Authentication-Results", "ARC-Authentication-Results", "Received-SPF")) {
+                try {
+                    msg.getHeader(nome)?.forEach { append(it.lowercase()).append(' ') }
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        val dmarcPass = intestazioni.contains("dmarc=pass")
+        val dmarcFail = intestazioni.contains("dmarc=fail")
+        val spfPass = intestazioni.contains("spf=pass")
+        val spfFail = intestazioni.contains("spf=fail") || intestazioni.contains("spf=softfail")
+        val dkimPass = intestazioni.contains("dkim=pass")
+        val dkimFail = intestazioni.contains("dkim=fail")
+
+        if (dmarcFail) {
+            sospetto = true
+            motivi.add("Il dominio non ha superato il controllo DMARC: il mittente potrebbe essere falsificato.")
+        }
+        if (spfFail) {
+            sospetto = true
+            motivi.add("Controllo SPF non superato: il server che ha spedito non risulta autorizzato per quel dominio.")
+        }
+        if (dkimFail) {
+            sospetto = true
+            motivi.add("Firma DKIM non valida: il messaggio potrebbe essere stato alterato.")
+        }
+        if (!sospetto && (dmarcPass || (spfPass && dkimPass))) {
+            verificato = true
+            motivi.add("Verifiche superate: " + listOfNotNull(
+                if (spfPass) "SPF" else null,
+                if (dkimPass) "DKIM" else null,
+                if (dmarcPass) "DMARC" else null
+            ).joinToString(", ") + ".")
+        }
+
+        // Nome visualizzato che contiene un indirizzo diverso da quello vero
+        val vero = fromRawAddress(msg).lowercase()
+        val mostrato = try {
+            (msg.from?.firstOrNull() as? InternetAddress)?.personal?.lowercase() ?: ""
+        } catch (_: Exception) { "" }
+
+        if (mostrato.contains("@") && vero.isNotBlank()) {
+            val dominioMostrato = mostrato.substringAfterLast('@').trim(' ', '>', '"', ')')
+            val dominioVero = vero.substringAfterLast('@')
+            if (dominioMostrato.isNotBlank() && dominioMostrato != dominioVero) {
+                sospetto = true
+                verificato = false
+                motivi.add("Il nome mostra \"$dominioMostrato\" ma l'indirizzo reale è $vero.")
+            }
+        }
+
+        // Risposta diretta verso un dominio diverso
+        val rispondiA = try {
+            (msg.replyTo?.firstOrNull() as? InternetAddress)?.address?.lowercase() ?: ""
+        } catch (_: Exception) { "" }
+        if (rispondiA.isNotBlank() && vero.isNotBlank()) {
+            val d1 = rispondiA.substringAfterLast('@')
+            val d2 = vero.substringAfterLast('@')
+            if (d1 != d2) {
+                motivi.add("Le risposte andrebbero a $rispondiA, dominio diverso dal mittente.")
+            }
+        }
+
+        // Link il cui testo mostra un sito diverso dalla destinazione
+        val ingannevoli = linkIngannevoli(html)
+        if (ingannevoli.isNotEmpty()) {
+            sospetto = true
+            verificato = false
+            motivi.add("Alcuni link mostrano un indirizzo diverso da dove portano davvero: " +
+                ingannevoli.take(2).joinToString("; ") + ".")
+        }
+
+        val livello = when {
+            sospetto -> SenderCheck.Level.SUSPICIOUS
+            verificato -> SenderCheck.Level.VERIFIED
+            else -> SenderCheck.Level.UNKNOWN
+        }
+        if (motivi.isEmpty()) {
+            motivi.add("Il server non ha lasciato esiti di verifica per questo messaggio.")
+        }
+        return SenderCheck(livello, motivi)
+    }
+
+    /** Link in cui il testo visibile e' un sito diverso da quello di destinazione. */
+    private fun linkIngannevoli(html: String): List<String> {
+        if (html.isBlank()) return emptyList()
+        val risultato = ArrayList<String>()
+        try {
+            val regex = Regex(
+                "<a[^>]+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+            )
+            for (m in regex.findAll(html.take(200_000))) {
+                val href = m.groupValues[1].trim()
+                val testo = m.groupValues[2].replace(Regex("<[^>]+>"), "").trim()
+                if (!testo.contains('.') || testo.contains(' ')) continue
+                if (!href.startsWith("http", true)) continue
+
+                val dominioTesto = dominioDa(testo) ?: continue
+                val dominioHref = dominioDa(href) ?: continue
+                if (dominioTesto != dominioHref) {
+                    risultato.add("\"$dominioTesto\" porta a $dominioHref")
+                    if (risultato.size >= 3) break
+                }
+            }
+        } catch (_: Exception) {
+        } catch (_: OutOfMemoryError) {
+        }
+        return risultato
+    }
+
+    /** Dominio di secondo livello di un indirizzo web, per confronti semplici. */
+    private fun dominioDa(valore: String): String? {
+        return try {
+            var v = valore.trim().lowercase()
+            v = v.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+            v = v.substringBefore('/').substringBefore('?').substringBefore(':')
+            if (!v.contains('.')) return null
+            val parti = v.split('.')
+            if (parti.size < 2) null else parti.takeLast(2).joinToString(".")
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** Tutti gli indirizzi di un campo (A: o Cc:), separati da virgola. */

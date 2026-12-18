@@ -19,7 +19,8 @@ data class EmailMessage(
     val replyTo: String = "",
     val unsubscribeUrl: String? = null,
     val unsubscribeMailto: String? = null,
-    val oneClickUnsub: Boolean = false
+    val oneClickUnsub: Boolean = false,
+    val senderCheck: SenderCheck = SenderCheck()
 ) : Serializable {
 
     /** true se il messaggio dichiara un modo per disiscriversi. */

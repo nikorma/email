@@ -129,7 +129,10 @@ class HomeActivity : AppCompatActivity() {
         Tile(R.drawable.ic_inbox_big, "Posta", R.color.libero_blue) {
             startActivity(Intent(this, InboxActivity::class.java))
         },
-        Tile(R.drawable.ic_edit, "Scrivi", R.color.accent_clay) {
+        Tile(R.drawable.ic_search, "Cerca", R.color.accent_clay) {
+            startActivity(Intent(this, SearchActivity::class.java))
+        },
+        Tile(R.drawable.ic_edit, "Scrivi", R.color.accent_amber) {
             startActivity(Intent(this, ComposeActivity::class.java))
         },
         Tile(R.drawable.ic_newsletter, "Newsletter", R.color.accent_amber) {
