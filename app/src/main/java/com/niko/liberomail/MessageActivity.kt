@@ -14,6 +14,7 @@ import com.niko.liberomail.data.CredentialStore
 import com.niko.liberomail.databinding.ActivityMessageBinding
 import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.mail.MailClient
+import com.niko.liberomail.ui.ActionPanel
 import com.niko.liberomail.ui.SenderSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -172,6 +173,7 @@ class MessageActivity : AppCompatActivity() {
             android.R.id.home -> { finish(); true }
             R.id.action_delete -> { confirmDelete(); true }
             R.id.action_sender -> { showSenderSheet(); true }
+            R.id.action_snooze -> { showSnoozeOptions(); true }
             R.id.action_reply -> { reply(all = false); true }
             R.id.action_reply_all -> { reply(all = true); true }
             R.id.action_forward -> { forward(); true }
@@ -311,6 +313,103 @@ class MessageActivity : AppCompatActivity() {
                 .setMessage(testo + consiglio)
                 .setPositiveButton("OK", null)
                 .show()
+        }
+    }
+
+    /** Rimanda il messaggio: sparisce dalla posta e torna alla data scelta. */
+    private fun showSnoozeOptions() {
+        if (isSent) {
+            android.widget.Toast.makeText(
+                this, "Si possono rimandare solo i messaggi ricevuti",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val ora = java.util.Calendar.getInstance()
+        fun fra(ore: Int): Long = System.currentTimeMillis() + ore * 3_600_000L
+        fun domaniAlle(h: Int): Long {
+            val c = java.util.Calendar.getInstance()
+            c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            c.set(java.util.Calendar.HOUR_OF_DAY, h)
+            c.set(java.util.Calendar.MINUTE, 0)
+            return c.timeInMillis
+        }
+        fun fraGiorni(g: Int, h: Int): Long {
+            val c = java.util.Calendar.getInstance()
+            c.add(java.util.Calendar.DAY_OF_YEAR, g)
+            c.set(java.util.Calendar.HOUR_OF_DAY, h)
+            c.set(java.util.Calendar.MINUTE, 0)
+            return c.timeInMillis
+        }
+
+        val scelte = listOf(
+            "Tra 3 ore" to fra(3),
+            "Stasera alle 20" to java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 20)
+                set(java.util.Calendar.MINUTE, 0)
+                if (timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_YEAR, 1)
+            }.timeInMillis,
+            "Domani mattina alle 8" to domaniAlle(8),
+            "Tra 3 giorni" to fraGiorni(3, 8),
+            "La prossima settimana" to fraGiorni(7, 8)
+        )
+
+        ActionPanel.show(
+            context = this,
+            title = "Rimanda a dopo",
+            subtitle = current?.subject ?: "",
+            state = "Il messaggio esce dalla posta in arrivo e torna, da leggere, " +
+                "al momento scelto.",
+            actions = scelte.map { (etichetta, quando) ->
+                ActionPanel.Action(etichetta) { snooze(quando, etichetta) }
+            }
+        )
+    }
+
+    private fun snooze(quando: Long, etichetta: String) {
+        val msg = current ?: return
+        binding.progress.visibility = View.VISIBLE
+
+        lifecycleScope.launch {
+            val esito = runCatching {
+                withContext(Dispatchers.IO) {
+                    val c = client()
+                    val messageId = c.messageIdOf(folderName, uid)
+                        ?: return@withContext null
+                    val spostato = c.moveByMessageId(
+                        folderName,
+                        com.niko.liberomail.data.SnoozeStore.FOLDER,
+                        messageId
+                    )
+                    if (spostato) messageId else null
+                }
+            }.getOrNull()
+            binding.progress.visibility = View.GONE
+
+            if (esito == null) {
+                android.widget.Toast.makeText(
+                    this@MessageActivity,
+                    "Non è stato possibile rimandare il messaggio",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+
+            com.niko.liberomail.data.SnoozeStore(this@MessageActivity).add(
+                com.niko.liberomail.data.SnoozedMessage(
+                    messageId = esito,
+                    subject = msg.subject,
+                    contact = msg.contact,
+                    wakeAtMillis = quando
+                )
+            )
+            android.widget.Toast.makeText(
+                this@MessageActivity,
+                "Rimandato: torna ${etichetta.lowercase()}",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            finish()
         }
     }
 

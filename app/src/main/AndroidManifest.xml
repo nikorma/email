@@ -59,6 +59,21 @@
             android:parentActivityName=".InboxActivity" />
 
         <activity
+            android:name=".SubscriptionsActivity"
+            android:exported="false"
+            android:parentActivityName=".HomeActivity" />
+
+        <activity
+            android:name=".WaitingActivity"
+            android:exported="false"
+            android:parentActivityName=".HomeActivity" />
+
+        <activity
+            android:name=".AttachmentsActivity"
+            android:exported="false"
+            android:parentActivityName=".HomeActivity" />
+
+        <activity
             android:name=".SearchActivity"
             android:exported="false"
             android:parentActivityName=".InboxActivity"
@@ -78,6 +93,16 @@
             android:name=".DomainsActivity"
             android:exported="false"
             android:parentActivityName=".InboxActivity" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
     </application>
 </manifest>

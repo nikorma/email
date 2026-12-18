@@ -141,6 +141,15 @@ class HomeActivity : AppCompatActivity() {
         Tile(R.drawable.ic_storage, "Spazio", R.color.accent_olive) {
             startActivity(Intent(this, StorageActivity::class.java))
         },
+        Tile(R.drawable.ic_money, "Spese", R.color.accent_olive) {
+            startActivity(Intent(this, SubscriptionsActivity::class.java))
+        },
+        Tile(R.drawable.ic_waiting, "In attesa", R.color.accent_clay) {
+            startActivity(Intent(this, WaitingActivity::class.java))
+        },
+        Tile(R.drawable.ic_attachment, "Allegati", R.color.libero_blue) {
+            startActivity(Intent(this, AttachmentsActivity::class.java))
+        },
         Tile(R.drawable.ic_domain, "Domini", R.color.libero_blue_dark) {
             startActivity(Intent(this, DomainsActivity::class.java))
         },

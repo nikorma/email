@@ -522,6 +522,13 @@ class InboxActivity : AppCompatActivity() {
                 })
                 true
             }
+            R.id.action_attachments -> {
+                startActivity(Intent(this, AttachmentsActivity::class.java).apply {
+                    putExtra(AttachmentsActivity.EXTRA_FOLDER, currentFolder.fullName)
+                    putExtra(AttachmentsActivity.EXTRA_IS_SENT, currentFolder.isSent)
+                })
+                true
+            }
             R.id.action_empty_trash -> { confirmEmpty("Cestino"); true }
             R.id.action_empty_spam -> { confirmEmpty("Posta indesiderata"); true }
             R.id.action_guide -> {

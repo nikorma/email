@@ -5,7 +5,10 @@ import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.data.MailFolder
 import com.niko.liberomail.data.MailRule
 import com.niko.liberomail.data.Newsletter
+import com.niko.liberomail.data.AttachmentInfo
+import com.niko.liberomail.data.PendingReply
 import com.niko.liberomail.data.SearchCriteria
+import com.niko.liberomail.data.Subscription
 import com.niko.liberomail.data.SenderCheck
 import java.util.Date
 import java.util.Properties
@@ -813,6 +816,418 @@ class MailClient(
         }
     }
 
+    // ---------- Spese ricorrenti ----------
+
+    /**
+     * Ricostruisce le spese ricorrenti leggendo le ricevute: cerca parole
+     * tipiche (ricevuta, fattura, rinnovo, addebito...) e un importo
+     * nell'oggetto, poi raggruppa per mittente.
+     */
+    fun findSubscriptions(folderName: String, limit: Int = 400): List<Subscription> =
+        withStore { store ->
+            val folder = store.getFolder(folderName)
+            if (!folder.exists()) {
+                emptyList()
+            } else {
+                folder.open(Folder.READ_ONLY)
+                try {
+                    val total = folder.messageCount
+                    if (total == 0) {
+                        emptyList()
+                    } else {
+                        val start = (total - limit + 1).coerceAtLeast(1)
+                        val messages = folder.getMessages(start, total)
+                        val fp = javax.mail.FetchProfile().apply {
+                            add(javax.mail.FetchProfile.Item.ENVELOPE)
+                            add(javax.mail.UIDFolder.FetchProfileItem.UID)
+                        }
+                        folder.fetch(messages, fp)
+
+                        data class Riga(val addr: String, val nome: String,
+                                        val data: Long, val importo: Double?)
+
+                        val righe = ArrayList<Riga>()
+                        for (msg in messages) {
+                            try {
+                                val oggetto = decode(msg.subject) ?: continue
+                                val basso = oggetto.lowercase()
+                                if (PAROLE_SPESA.none { basso.contains(it) }) continue
+
+                                val addr = fromRawAddress(msg).lowercase()
+                                if (addr.isBlank()) continue
+
+                                righe.add(
+                                    Riga(
+                                        addr,
+                                        formatFrom(msg),
+                                        (msg.receivedDate ?: msg.sentDate)?.time ?: 0L,
+                                        estraiImporto(oggetto)
+                                    )
+                                )
+                            } catch (_: Exception) {
+                            }
+                        }
+
+                        righe.groupBy { it.addr }
+                            .filter { it.value.size >= 2 }
+                            .map { (addr, lista) ->
+                                val ordinate = lista.sortedBy { it.data }
+                                Subscription(
+                                    merchant = ordinate.last().nome,
+                                    address = addr,
+                                    count = ordinate.size,
+                                    lastDateMillis = ordinate.last().data,
+                                    amounts = ordinate.mapNotNull { it.importo }
+                                )
+                            }
+                            .sortedWith(
+                                compareByDescending<Subscription> { it.amounts.isNotEmpty() }
+                                    .thenByDescending { it.count }
+                            )
+                    }
+                } finally {
+                    try { folder.close(false) } catch (_: Exception) {}
+                }
+            }
+        }
+
+    /** Primo messaggio del gruppo, per stimare la cadenza. */
+    fun firstDateOf(folderName: String, address: String, limit: Int = 400): Long =
+        withStore { store ->
+            val folder = store.getFolder(folderName)
+            if (!folder.exists()) {
+                0L
+            } else {
+                folder.open(Folder.READ_ONLY)
+                try {
+                    val total = folder.messageCount
+                    val start = (total - limit + 1).coerceAtLeast(1)
+                    if (total == 0) 0L else {
+                        val messages = folder.getMessages(start, total)
+                        val fp = javax.mail.FetchProfile().apply {
+                            add(javax.mail.FetchProfile.Item.ENVELOPE)
+                        }
+                        folder.fetch(messages, fp)
+                        messages.mapNotNull { m ->
+                            try {
+                                if (fromRawAddress(m).equals(address, true))
+                                    (m.receivedDate ?: m.sentDate)?.time
+                                else null
+                            } catch (_: Exception) { null }
+                        }.minOrNull() ?: 0L
+                    }
+                } finally {
+                    try { folder.close(false) } catch (_: Exception) {}
+                }
+            }
+        }
+
+    /** Cerca un importo in euro dentro al testo. */
+    private fun estraiImporto(testo: String): Double? {
+        return try {
+            val r = Regex("(?:€|eur)\\s*([0-9]{1,6}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?)" +
+                "|([0-9]{1,6}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?)\\s*(?:€|eur)",
+                RegexOption.IGNORE_CASE)
+            val m = r.find(testo) ?: return null
+            val grezzo = (m.groupValues[1].ifBlank { m.groupValues[2] }).trim()
+            if (grezzo.isBlank()) return null
+            val normalizzato = if (grezzo.count { it == ',' } == 1 && grezzo.substringAfterLast(',').length <= 2) {
+                grezzo.replace(".", "").replace(',', '.')
+            } else {
+                grezzo.replace(",", "")
+            }
+            normalizzato.toDoubleOrNull()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---------- In attesa di risposta ----------
+
+    /**
+     * Email inviate a cui nessuno ha risposto dopo [afterDays] giorni.
+     * Il confronto avviene sull'oggetto e sul destinatario.
+     */
+    fun findPendingReplies(
+        sentFolder: String,
+        inboxFolder: String = "INBOX",
+        afterDays: Int = 5,
+        limit: Int = 150
+    ): List<PendingReply> = withStore { store ->
+        val inviata = store.getFolder(sentFolder)
+        val arrivo = store.getFolder(inboxFolder)
+        if (!inviata.exists() || !arrivo.exists()) {
+            emptyList()
+        } else {
+            data class Risposta(val mittente: String, val oggetto: String, val data: Long)
+            val risposte = ArrayList<Risposta>()
+
+            arrivo.open(Folder.READ_ONLY)
+            try {
+                val total = arrivo.messageCount
+                val start = (total - 400 + 1).coerceAtLeast(1)
+                if (total > 0) {
+                    val messages = arrivo.getMessages(start, total)
+                    arrivo.fetch(messages, javax.mail.FetchProfile().apply {
+                        add(javax.mail.FetchProfile.Item.ENVELOPE)
+                    })
+                    for (m in messages) {
+                        try {
+                            risposte.add(
+                                Risposta(
+                                    fromRawAddress(m).lowercase(),
+                                    normalizzaOggetto(decode(m.subject) ?: ""),
+                                    (m.receivedDate ?: m.sentDate)?.time ?: 0L
+                                )
+                            )
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            } finally {
+                try { arrivo.close(false) } catch (_: Exception) {}
+            }
+
+            inviata.open(Folder.READ_ONLY)
+            try {
+                val total = inviata.messageCount
+                if (total == 0) {
+                    emptyList()
+                } else {
+                    val start = (total - limit + 1).coerceAtLeast(1)
+                    val messages = inviata.getMessages(start, total)
+                    inviata.fetch(messages, javax.mail.FetchProfile().apply {
+                        add(javax.mail.FetchProfile.Item.ENVELOPE)
+                        add(javax.mail.UIDFolder.FetchProfileItem.UID)
+                    })
+                    val uidFolder = inviata as javax.mail.UIDFolder
+                    val limite = System.currentTimeMillis() - afterDays * 86_400_000L
+
+                    messages.mapNotNull { m ->
+                        try {
+                            val inviatoIl = (m.receivedDate ?: m.sentDate)?.time ?: 0L
+                            if (inviatoIl <= 0 || inviatoIl > limite) return@mapNotNull null
+
+                            val dest = rawRecipient(m).lowercase()
+                            if (dest.isBlank()) return@mapNotNull null
+
+                            val oggetto = decode(m.subject) ?: "(senza oggetto)"
+                            val chiave = normalizzaOggetto(oggetto)
+
+                            val rispostaTrovata = risposte.any { r ->
+                                r.data > inviatoIl &&
+                                    r.mittente == dest &&
+                                    (chiave.isNotBlank() && r.oggetto == chiave)
+                            }
+                            if (rispostaTrovata) return@mapNotNull null
+
+                            PendingReply(uidFolder.getUID(m), dest, oggetto, inviatoIl)
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }.sortedBy { it.sentMillis }
+                }
+            } finally {
+                try { inviata.close(false) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /** Toglie Re:, Fwd: e spazi per confrontare gli oggetti. */
+    private fun normalizzaOggetto(oggetto: String): String {
+        var o = oggetto.trim().lowercase()
+        var cambiato = true
+        while (cambiato) {
+            cambiato = false
+            for (p in listOf("re:", "r:", "fwd:", "fw:", "i:")) {
+                if (o.startsWith(p)) {
+                    o = o.removePrefix(p).trim(); cambiato = true
+                }
+            }
+        }
+        return o
+    }
+
+    // ---------- Rimanda a dopo ----------
+
+    /** Identificativo univoco del messaggio, che resta valido dopo lo spostamento. */
+    fun messageIdOf(folderName: String, uid: Long): String? = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) null
+        else {
+            folder.open(Folder.READ_ONLY)
+            try {
+                val m = (folder as javax.mail.UIDFolder).getMessageByUID(uid)
+                m?.getHeader("Message-ID")?.firstOrNull()?.trim()
+            } finally {
+                try { folder.close(false) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /** Sposta un messaggio cercandolo per identificativo, non per numero. */
+    fun moveByMessageId(fromFolder: String, toFolder: String, messageId: String): Boolean =
+        withStore { store ->
+            val sorgente = store.getFolder(fromFolder)
+            if (!sorgente.exists()) {
+                false
+            } else {
+                val destinazione = store.getFolder(toFolder)
+                if (!destinazione.exists()) {
+                    try { destinazione.create(Folder.HOLDS_MESSAGES) } catch (_: Exception) {}
+                }
+                sorgente.open(Folder.READ_WRITE)
+                try {
+                    val trovati = sorgente.search(
+                        javax.mail.search.HeaderTerm("Message-ID", messageId)
+                    )
+                    if (trovati.isEmpty()) {
+                        false
+                    } else {
+                        sorgente.copyMessages(trovati, destinazione)
+                        for (m in trovati) {
+                            m.setFlag(Flags.Flag.DELETED, true)
+                        }
+                        sorgente.expunge()
+                        true
+                    }
+                } finally {
+                    try { sorgente.close(true) } catch (_: Exception) {}
+                }
+            }
+        }
+
+    /** Riporta un messaggio in arrivo e lo segna da leggere. */
+    fun restoreAsUnread(folderName: String, messageId: String): Boolean = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) false
+        else {
+            folder.open(Folder.READ_WRITE)
+            try {
+                val trovati = folder.search(
+                    javax.mail.search.HeaderTerm("Message-ID", messageId)
+                )
+                for (m in trovati) {
+                    try { m.setFlag(Flags.Flag.SEEN, false) } catch (_: Exception) {}
+                }
+                trovati.isNotEmpty()
+            } finally {
+                try { folder.close(false) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    // ---------- Allegati ----------
+
+    /**
+     * Elenco degli allegati della cartella. Legge la struttura dei messaggi
+     * senza scaricarne il contenuto, quindi resta abbastanza leggero.
+     */
+    fun listAttachments(
+        folderName: String,
+        isSent: Boolean,
+        limit: Int = 250
+    ): List<AttachmentInfo> = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) {
+            emptyList()
+        } else {
+            folder.open(Folder.READ_ONLY)
+            try {
+                val total = folder.messageCount
+                if (total == 0) {
+                    emptyList()
+                } else {
+                    val start = (total - limit + 1).coerceAtLeast(1)
+                    val messages = folder.getMessages(start, total)
+                    folder.fetch(messages, javax.mail.FetchProfile().apply {
+                        add(javax.mail.FetchProfile.Item.ENVELOPE)
+                        add(javax.mail.FetchProfile.Item.SIZE)
+                        add(javax.mail.UIDFolder.FetchProfileItem.UID)
+                    })
+
+                    val uidFolder = folder as javax.mail.UIDFolder
+                    val risultato = ArrayList<AttachmentInfo>()
+
+                    for (msg in messages) {
+                        try {
+                            if (!msg.isMimeType("multipart/*")) continue
+                            val dimensione = try { msg.size } catch (_: Exception) { 0 }
+                            if (dimensione in 1 until 20_000) continue
+
+                            val mp = msg.content as? Multipart ?: continue
+                            val uid = uidFolder.getUID(msg)
+                            val oggetto = decode(msg.subject) ?: "(senza oggetto)"
+                            val contatto = if (isSent) formatRecipient(msg) else formatFrom(msg)
+                            val data = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L
+
+                            for (i in 0 until mp.count) {
+                                val bp = mp.getBodyPart(i)
+                                val nome = try { decode(bp.fileName) } catch (_: Exception) { null }
+                                val disp = bp.disposition
+                                val isAllegato = (disp != null && disp.equals(Part.ATTACHMENT, true)) ||
+                                    !nome.isNullOrBlank()
+                                if (!isAllegato) continue
+
+                                risultato.add(
+                                    AttachmentInfo(
+                                        uid = uid,
+                                        fileName = nome ?: "allegato",
+                                        mimeType = (bp.contentType ?: "").substringBefore(';').trim(),
+                                        sizeBytes = try { bp.size } catch (_: Exception) { -1 },
+                                        subject = oggetto,
+                                        contact = contatto,
+                                        dateMillis = data
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {
+                        } catch (_: OutOfMemoryError) {
+                        }
+                    }
+                    risultato.sortedByDescending { it.sizeBytes }
+                }
+            } finally {
+                try { folder.close(false) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /** Salva un allegato in un file locale. Restituisce i byte scritti. */
+    fun saveAttachment(
+        folderName: String,
+        uid: Long,
+        fileName: String,
+        destination: java.io.File
+    ): Long = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) {
+            0L
+        } else {
+            folder.open(Folder.READ_ONLY)
+            try {
+                val msg = (folder as javax.mail.UIDFolder).getMessageByUID(uid)
+                    ?: return@withStore 0L
+                val mp = msg.content as? Multipart ?: return@withStore 0L
+                var scritti = 0L
+                for (i in 0 until mp.count) {
+                    val bp = mp.getBodyPart(i)
+                    val nome = try { decode(bp.fileName) } catch (_: Exception) { null }
+                    if (nome != fileName) continue
+                    bp.inputStream.use { input ->
+                        destination.outputStream().use { output ->
+                            scritti = input.copyTo(output)
+                        }
+                    }
+                    break
+                }
+                scritti
+            } finally {
+                try { folder.close(false) } catch (_: Exception) {}
+            }
+        }
+    }
+
     fun fetchNewerThan(
         sinceUid: Long,
         limit: Int = 30,
@@ -1244,6 +1659,14 @@ class MailClient(
         .replace(">", "&gt;")
 
     companion object {
+        /** Parole che indicano una ricevuta o un pagamento. */
+        private val PAROLE_SPESA = listOf(
+            "ricevuta", "fattura", "pagamento", "abbonamento", "rinnovo",
+            "addebito", "bolletta", "scadenza", "invoice", "receipt",
+            "payment", "subscription", "renewal", "order confirmation",
+            "conferma ordine", "ti sei abbonato", "importo"
+        )
+
         /** Oltre questa lunghezza il testo viene troncato. */
         private const val MAX_BODY_CHARS = 600_000
 

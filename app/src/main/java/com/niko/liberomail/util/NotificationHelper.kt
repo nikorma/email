@@ -62,6 +62,35 @@ object NotificationHelper {
         }
     }
 
+    /** Avvisa che un messaggio rimandato e' tornato in posta in arrivo. */
+    fun notifySnoozedBack(context: Context, contact: String, subject: String) {
+        ensureChannel(context)
+
+        val intent = Intent(context, com.niko.liberomail.InboxActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        val pending = PendingIntent.getActivity(
+            context, subject.hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mail)
+            .setContentTitle("Tornato come da te richiesto")
+            .setContentText(subject)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$contact\n$subject"))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pending)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context)
+                .notify("snooze".hashCode() + subject.hashCode(), notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
     /** Avvisa che e' arrivata posta da una mailing list su cui non hai ancora deciso. */
     fun notifyNewMailingList(context: Context, name: String, address: String) {
         ensureChannel(context)

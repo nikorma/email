@@ -200,7 +200,39 @@ class GuideActivity : AppCompatActivity() {
                 "Apri Spazio"
             ) { open(StorageActivity::class.java) },
 
+            step(
+                "Spese ricorrenti",
+                "Legge le ricevute arrivate per email e ricostruisce cosa paghi e ogni quanto, " +
+                    "con importi e cadenza stimata.\n\n" +
+                    "È una stima basata su come i mittenti scrivono l'oggetto: considerala un " +
+                    "punto di partenza, non un estratto conto.",
+                "Apri Spese"
+            ) { open(SubscriptionsActivity::class.java) },
+            step(
+                "In attesa di risposta",
+                "Confronta la posta inviata con le risposte ricevute e ti mostra i messaggi " +
+                    "rimasti senza risposta da più di cinque giorni, con un pulsante per " +
+                    "sollecitare.",
+                "Apri In attesa"
+            ) { open(WaitingActivity::class.java) },
+            step(
+                "Archivio allegati",
+                "Tutti gli allegati della cartella, dal più pesante, da salvare sul telefono " +
+                    "o aprire. Utile per liberare spazio sapendo cosa stai per perdere.",
+                "Apri Allegati"
+            ) { open(AttachmentsActivity::class.java) },
+
             GuideItem.Section("Automatismi"),
+
+            step(
+                "Rimanda a dopo",
+                "Nel menu di un messaggio ricevuto, \"Rimanda a dopo\" lo toglie dalla posta " +
+                    "in arrivo e lo fa tornare, da leggere, al momento che scegli: fra tre ore, " +
+                    "stasera, domani mattina, fra tre giorni o la prossima settimana.\n\n" +
+                    "Il messaggio viene parcheggiato in una cartella chiamata Rimandati e torna " +
+                    "da solo, con una notifica. Il ritorno avviene al controllo successivo, " +
+                    "quindi può arrivare con qualche minuto di ritardo."
+            ),
 
             step(
                 "Le regole",

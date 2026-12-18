@@ -12,6 +12,7 @@ import com.niko.liberomail.data.CredentialStore
 import com.niko.liberomail.data.ForwardLog
 import com.niko.liberomail.data.NewsletterPolicyStore
 import com.niko.liberomail.data.Rules
+import com.niko.liberomail.data.SnoozeStore
 import com.niko.liberomail.mail.MailClient
 import com.niko.liberomail.util.NotificationHelper
 import java.util.concurrent.TimeUnit
@@ -60,6 +61,7 @@ class MailCheckWorker(
             }
 
             notifyNewMailingLists(client)
+            wakeSnoozed(client)
 
             Result.success()
         } catch (_: Exception) {
@@ -82,6 +84,31 @@ class MailCheckWorker(
             }
         } catch (_: Exception) {
             // la segnalazione è un extra: un errore qui non deve far fallire il controllo
+        }
+    }
+
+    /** Riporta in arrivo i messaggi rimandati che sono scaduti. */
+    private fun wakeSnoozed(client: MailClient) {
+        try {
+            val snoozeStore = SnoozeStore(applicationContext)
+            val scaduti = snoozeStore.due()
+            if (scaduti.isEmpty()) return
+
+            for (m in scaduti) {
+                val tornato = try {
+                    client.moveByMessageId(SnoozeStore.FOLDER, "INBOX", m.messageId)
+                } catch (_: Exception) {
+                    false
+                }
+                if (tornato) {
+                    try { client.restoreAsUnread("INBOX", m.messageId) } catch (_: Exception) {}
+                    NotificationHelper.notifySnoozedBack(
+                        applicationContext, m.contact, m.subject
+                    )
+                    snoozeStore.remove(m.messageId)
+                }
+            }
+        } catch (_: Exception) {
         }
     }
 

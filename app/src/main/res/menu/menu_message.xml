@@ -21,6 +21,10 @@
         android:title="Inoltra"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_snooze"
+        android:title="Rimanda a dopo"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_sender"
         android:title="Mittente e opzioni"
         app:showAsAction="never" />
