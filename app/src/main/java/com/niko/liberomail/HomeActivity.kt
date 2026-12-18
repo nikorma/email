@@ -7,6 +7,7 @@ import android.view.animation.AnimationUtils
 import android.widget.GridLayout
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import com.niko.liberomail.data.CredentialStore
 import com.niko.liberomail.data.DailyQuip
@@ -35,7 +36,7 @@ class HomeActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Va installata prima di tutto: tiene a schermo la busta animata
         // finche' l'app non e' pronta, poi la fa uscire con una dissolvenza.
-        val splash = androidx.core.splashscreen.SplashScreen.installSplashScreen(this)
+        val splash = installSplashScreen()
         splash.setOnExitAnimationListener { provider ->
             val vista = provider.view
             vista.animate()
