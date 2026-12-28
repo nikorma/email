@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_test_address"
+        android:title="Prova un indirizzo"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_clear_caught"
+        android:title="Svuota l'elenco degli intercettati"
+        app:showAsAction="never" />
+</menu>

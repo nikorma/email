@@ -55,6 +55,13 @@ class MailCheckWorker(
             client.alreadyForwarded = { uid -> log.wasForwarded(account, uid) }
             client.onForwarded = { uid -> log.markForwarded(account, uid) }
 
+            val filtro = com.niko.liberomail.data.SuspectFilter(applicationContext)
+            if (filtro.anyEnabled) {
+                client.suspectCheck = { display, address ->
+                    filtro.shouldTrash(display, address)
+                }
+            }
+
             val lastUid = store.lastNotifiedUid
             val rules = Rules.effective(applicationContext)
             val newer = client.fetchNewerThan(lastUid, limit = 30, rules = rules)

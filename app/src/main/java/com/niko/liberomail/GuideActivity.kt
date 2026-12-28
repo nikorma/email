@@ -328,6 +328,22 @@ class GuideActivity : AppCompatActivity() {
                 "Apri i bloccati"
             ) { open(BlacklistActivity::class.java) },
 
+            step(
+                "Quando il dominio è outlook.com o gmail.com",
+                "Da questi domini scrivono anche persone vere, quindi bloccarli " +
+                    "tutti ti farebbe perdere posta buona: l'app te lo dice e ti " +
+                    "propone il filtro dei mittenti sospetti, che guarda com'è fatto " +
+                    "l'indirizzo invece del dominio.\n\n" +
+                    "Nel filtro ci sono due interruttori, spenti all'inizio: cestina " +
+                    "chi imita un marchio noto, e cestina gli indirizzi generati a " +
+                    "macchina come LinhQuinalty292. I contatti della rubrica non " +
+                    "vengono mai toccati, e ogni mittente intercettato resta " +
+                    "nell'elenco: se era buono lo segni come fidato e lo ritrovi nel " +
+                    "Cestino. Dal menu puoi provare un indirizzo prima di accendere " +
+                    "qualcosa.",
+                "Apri il filtro"
+            ) { open(SuspectsActivity::class.java) },
+
             GuideItem.Section("Se qualcosa non torna"),
 
             step(

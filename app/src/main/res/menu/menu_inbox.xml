@@ -54,6 +54,10 @@
         android:title="Mittenti bloccati"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_suspects"
+        android:title="Filtro mittenti sospetti"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_rules"
         android:title="Regole"
         app:showAsAction="never" />

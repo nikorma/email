@@ -91,11 +91,18 @@ object BrandCheck {
         }
     }
 
-    fun check(address: String): Esito {
+    /**
+     * [address] è l'indirizzo da controllare. [rawAddress] è lo stesso
+     * indirizzo come l'ha scritto il mittente, maiuscole comprese: le
+     * maiuscole in mezzo alla parola sono il segnale più affidabile di un
+     * nome messo insieme a macchina, tipo LinhQuinalty292.
+     */
+    fun check(address: String, rawAddress: String = address): Esito {
         val a = address.trim().lowercase()
         if (!a.contains("@")) return Esito()
         val locale = a.substringBefore('@')
         val dominio = a.substringAfterLast('@')
+        val localeRaw = rawAddress.trim().substringBefore('@')
 
         for ((marchio, leciti) in MARCHI) {
             if (!locale.contains(marchio)) continue
@@ -105,7 +112,7 @@ object BrandCheck {
             return Esito(marchioImitato = marchio, dominio = dominio)
         }
 
-        if (sembraGenerato(locale)) {
+        if (sembraGenerato(locale, localeRaw)) {
             return Esito(nomeGenerato = true, dominio = dominio)
         }
         return Esito(dominio = dominio)
@@ -116,19 +123,32 @@ object BrandCheck {
      * lettere e cifre mescolate, maiuscole in mezzo, nessuna vocale per
      * lunghi tratti.
      */
-    private fun sembraGenerato(locale: String): Boolean {
+    private fun sembraGenerato(locale: String, localeRaw: String): Boolean {
         if (locale.length < 10) return false
         if (locale.contains('.') || locale.contains('-') || locale.contains('_')) return false
 
         val cifreInFondo = locale.takeLastWhile { it.isDigit() }
         val lettere = locale.dropLast(cifreInFondo.length)
 
-        // nome lungo attaccato con tre o più cifre in coda: tipico degli invii falsi
-        if (cifreInFondo.length >= 3 && lettere.length >= 8) return true
+        // Maiuscola in mezzo alla parola: due nomi attaccati a macchina,
+        // come LinhQuinalty. Un indirizzo scritto da una persona vera
+        // raramente ha questa forma insieme alle cifre in coda.
+        val maiuscolaInMezzo = localeRaw.length == locale.length &&
+            localeRaw.drop(1).any { it.isUpperCase() } &&
+            localeRaw.any { it.isLowerCase() }
 
+        // Un anno in coda (MarcoBianchi1980) è una cosa che fanno le persone
+        // vere: non lo consideriamo un indirizzo generato a macchina.
+        val anno = cifreInFondo.length == 4 &&
+            (cifreInFondo.toIntOrNull() ?: 0) in 1920..2035
+
+        if (maiuscolaInMezzo && !anno && cifreInFondo.length >= 2 && lettere.length >= 8) {
+            return true
+        }
+
+        // Pochissime vocali: sequenza di lettere senza senso
         val vocali = locale.count { it in "aeiou" }
-        val rapporto = vocali.toDouble() / locale.length
-        if (rapporto < 0.18) return true
+        if (vocali.toDouble() / locale.length < 0.18) return true
 
         return false
     }

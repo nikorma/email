@@ -135,6 +135,31 @@ class DomainsActivity : AppCompatActivity() {
      * volta la parte prima della chiocciola ma il dominio resta lo stesso.
      */
     private fun confirmBlockDomain(stat: DomainStat) {
+        if (com.niko.liberomail.data.FreeMail.isFreeMail(stat.domain)) {
+            AlertDialog.Builder(this)
+                .setTitle("@${stat.domain} è un dominio di posta gratuita")
+                .setMessage(
+                    "È il dominio di " +
+                        com.niko.liberomail.data.FreeMail.serviceName(stat.domain) +
+                        ": lo usano anche persone vere che potrebbero scriverti, " +
+                        "quindi bloccarlo tutto ti farebbe perdere la loro posta.\n\n" +
+                        "Per questi casi conviene il filtro dei mittenti sospetti, " +
+                        "che guarda com'è fatto l'indirizzo invece del dominio."
+                )
+                .setPositiveButton("Apri il filtro") { _, _ ->
+                    startActivity(
+                        android.content.Intent(this, SuspectsActivity::class.java)
+                    )
+                }
+                .setNeutralButton("Blocca comunque") { _, _ -> blockDomainAnyway(stat) }
+                .setNegativeButton("Annulla", null)
+                .show()
+            return
+        }
+        blockDomainAnyway(stat)
+    }
+
+    private fun blockDomainAnyway(stat: DomainStat) {
         AlertDialog.Builder(this)
             .setTitle("Bloccare @${stat.domain}?")
             .setMessage(

@@ -105,6 +105,11 @@
             android:parentActivityName=".HomeActivity" />
 
         <activity
+            android:name=".SuspectsActivity"
+            android:exported="false"
+            android:parentActivityName=".HomeActivity" />
+
+        <activity
             android:name=".BlacklistActivity"
             android:exported="false"
             android:parentActivityName=".HomeActivity" />

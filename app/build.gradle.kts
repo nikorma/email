@@ -11,8 +11,8 @@ android {
         applicationId = "com.niko.liberomail"
         minSdk = 26
         targetSdk = 34
-        versionCode = 27
-        versionName = "27.0"
+        versionCode = 28
+        versionName = "28.0"
     }
 
     buildTypes {

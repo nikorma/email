@@ -309,7 +309,14 @@ class InboxActivity : AppCompatActivity() {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     val rules = Rules.effective(this@InboxActivity)
-                    client().fetchMessages(
+                    val filtro = com.niko.liberomail.data.SuspectFilter(this@InboxActivity)
+                    val c = client()
+                    if (filtro.anyEnabled) {
+                        c.suspectCheck = { display, address ->
+                            filtro.shouldTrash(display, address)
+                        }
+                    }
+                    c.fetchMessages(
                         currentFolder.fullName, currentFolder.isSent,
                         limit = currentLimit, rules = rules
                     )
@@ -477,11 +484,23 @@ class InboxActivity : AppCompatActivity() {
         voci.add("Blocca questi indirizzi, lascia i messaggi")
         azioni.add { applyBlacklist(indirizzi, emptyList(), domini = false) }
 
-        if (domini.isNotEmpty()) {
-            val quali = domini.take(3).joinToString(", ") { "@$it" } +
-                if (domini.size > 3) "…" else ""
+        val bloccabili = domini.filterNot {
+            com.niko.liberomail.data.FreeMail.isFreeMail(it)
+        }
+        val gratuiti = domini.filter { com.niko.liberomail.data.FreeMail.isFreeMail(it) }
+
+        if (bloccabili.isNotEmpty()) {
+            val quali = bloccabili.take(3).joinToString(", ") { "@$it" } +
+                if (bloccabili.size > 3) "…" else ""
             voci.add("Blocca tutto il dominio ($quali) ed elimina")
-            azioni.add { applyBlacklist(domini, uids.toList(), domini = true) }
+            azioni.add { applyBlacklist(bloccabili, uids.toList(), domini = true) }
+        }
+
+        if (gratuiti.isNotEmpty()) {
+            voci.add("Filtro mittenti sospetti (per @${gratuiti.first()} e simili)")
+            azioni.add {
+                startActivity(Intent(this, SuspectsActivity::class.java))
+            }
         }
 
         val elenco = indirizzi.take(6).joinToString("\n• ", prefix = "• ")
@@ -492,7 +511,9 @@ class InboxActivity : AppCompatActivity() {
             .setMessage(
                 "$elenco$extra\n\nSe il mittente cambia ogni volta la parte prima " +
                     "della chiocciola ma il dominio resta lo stesso, conviene bloccare " +
-                    "tutto il dominio."
+                    "tutto il dominio. Se invece il dominio è di posta gratuita " +
+                    "(outlook.com, gmail.com…) serve il filtro dei mittenti sospetti, " +
+                    "perché da lì scrivono anche persone vere."
             )
             .setItems(voci.toTypedArray()) { _, which -> azioni[which]() }
             .setNegativeButton("Annulla", null)
@@ -637,6 +658,9 @@ class InboxActivity : AppCompatActivity() {
             R.id.action_blacklist_selected -> { confirmBlacklistSelected(); true }
             R.id.action_blacklist -> {
                 startActivity(Intent(this, BlacklistActivity::class.java)); true
+            }
+            R.id.action_suspects -> {
+                startActivity(Intent(this, SuspectsActivity::class.java)); true
             }
             else -> super.onOptionsItemSelected(item)
         }

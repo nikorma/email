@@ -54,6 +54,10 @@ class BlacklistActivity : AppCompatActivity() {
         return when (item.itemId) {
             R.id.action_add_blocked -> { showAddDialog(); true }
             R.id.action_clear_blocked -> { confirmClear(); true }
+            R.id.action_open_suspects -> {
+                startActivity(android.content.Intent(this, SuspectsActivity::class.java))
+                true
+            }
             else -> super.onOptionsItemSelected(item)
         }
     }

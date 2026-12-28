@@ -6,6 +6,10 @@
         android:title="Blocca un mittente"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_open_suspects"
+        android:title="Filtro mittenti sospetti"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_clear_blocked"
         android:title="Svuota la blacklist"
         app:showAsAction="never" />

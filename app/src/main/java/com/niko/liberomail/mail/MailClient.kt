@@ -152,7 +152,8 @@ class MailClient(
         limit: Int = 60,
         rules: List<MailRule> = emptyList()
     ): List<EmailMessage> = withStore { store ->
-        val applyRules = folderName.equals("INBOX", true) && rules.isNotEmpty()
+        val applyRules = folderName.equals("INBOX", true) &&
+            (rules.isNotEmpty() || suspectCheck != null)
         val mode = if (applyRules) Folder.READ_WRITE else Folder.READ_ONLY
         val folder = store.getFolder(folderName)
 
@@ -188,11 +189,26 @@ class MailClient(
                         if (applyRules) {
                             val address = fromRawAddress(msg)
                             val ruleUid = uidFolder.getUID(msg)
-                            val outcome =
-                                runRules(msg, rules, display, address, subject, ruleUid)
-                            if (outcome == RuleOutcome.TRASH) {
+
+                            // Filtro dei mittenti sospetti: vale quando bloccare
+                            // il dominio non si può, perché è di posta gratuita
+                            val sospetto = try {
+                                suspectCheck?.invoke(display, address) == true
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (sospetto) {
                                 toTrash.add(msg)
                                 continue
+                            }
+
+                            if (rules.isNotEmpty()) {
+                                val outcome =
+                                    runRules(msg, rules, display, address, subject, ruleUid)
+                                if (outcome == RuleOutcome.TRASH) {
+                                    toTrash.add(msg)
+                                    continue
+                                }
                             }
                         }
 
@@ -708,6 +724,12 @@ class MailClient(
     var onForwarded: ((Long) -> Unit)? = null
 
     /** Vero se il messaggio e' gia' stato inoltrato in passato. */
+    /**
+     * Controllo extra sul mittente: se restituisce true il messaggio va nel
+     * Cestino. Lo imposta chi chiama, in base al filtro mittenti sospetti.
+     */
+    var suspectCheck: ((String, String) -> Boolean)? = null
+
     var alreadyForwarded: ((Long) -> Boolean)? = null
 
     private fun runRules(
@@ -1610,7 +1632,7 @@ class MailClient(
 
         // Marchio noto imitato da un dominio che non c'entra niente
         if (vero.isNotBlank()) {
-            val esito = com.niko.liberomail.data.BrandCheck.check(vero)
+            val esito = com.niko.liberomail.data.BrandCheck.check(vero, fromRawAddress(msg))
             if (esito.marchioImitato != null) {
                 sospetto = true
                 verificato = false

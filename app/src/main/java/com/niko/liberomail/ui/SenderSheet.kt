@@ -90,6 +90,37 @@ object SenderSheet {
                     toast(context, "@$dominio sbloccato")
                     onChanged?.invoke()
                 })
+            } else if (com.niko.liberomail.data.FreeMail.isFreeMail(dominio)) {
+                // Dietro outlook.com o gmail.com ci sono anche mittenti veri:
+                // bloccare il dominio intero farebbe più danni che altro
+                items.add(ActionPanel.Action("Perché non posso bloccare @$dominio") {
+                    androidx.appcompat.app.AlertDialog.Builder(context)
+                        .setTitle("@$dominio è un dominio di posta gratuita")
+                        .setMessage(
+                            "È il dominio di " +
+                                com.niko.liberomail.data.FreeMail.serviceName(dominio) +
+                                ": lo usano milioni di caselle, comprese quelle di " +
+                                "persone vere che potrebbero scriverti. Bloccandolo " +
+                                "perderesti anche la loro posta.\n\n" +
+                                "Per questi casi usa il filtro dei mittenti sospetti: " +
+                                "guarda com'è fatto l'indirizzo invece del dominio, " +
+                                "e cestina solo quelli con il nome generato a macchina."
+                        )
+                        .setPositiveButton("Apri il filtro") { _, _ ->
+                            context.startActivity(
+                                android.content.Intent(
+                                    context, com.niko.liberomail.SuspectsActivity::class.java
+                                )
+                            )
+                        }
+                        .setNeutralButton("Blocca comunque il dominio") { _, _ ->
+                            blacklist.addDomain(dominio)
+                            toast(context, "@$dominio bloccato")
+                            onChanged?.invoke()
+                        }
+                        .setNegativeButton("Annulla", null)
+                        .show()
+                })
             } else {
                 items.add(ActionPanel.Action("Blocca tutto il dominio @$dominio") {
                     blacklist.addDomain(dominio)
