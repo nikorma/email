@@ -36,7 +36,9 @@ class BlacklistActivity : AppCompatActivity() {
 
         binding.tvHint.text =
             "La posta di questi mittenti finisce nel Cestino appena arriva. " +
-                "Tocca un indirizzo per toglierlo dall'elenco."
+                "Le voci che iniziano con @ bloccano un dominio intero, quindi " +
+                "valgono anche per indirizzi nuovi dello stesso dominio. " +
+                "Tocca una voce per toglierla."
 
         refresh()
     }
@@ -60,18 +62,29 @@ class BlacklistActivity : AppCompatActivity() {
         val list = store.addresses()
         adapter.submit(
             list.map { addr ->
+                val dominio = addr.startsWith("@")
                 ToolRow(
                     id = addr,
                     title = addr,
-                    sub = "La posta da questo mittente va nel Cestino",
-                    badge = "Bloccato"
+                    sub = if (dominio)
+                        "Tutti gli indirizzi di questo dominio vanno nel Cestino"
+                    else "La posta da questo mittente va nel Cestino",
+                    badge = if (dominio) "DOMINIO" else "INDIRIZZO",
+                    badgeColor = if (dominio)
+                        android.graphics.Color.parseColor("#C62828")
+                    else android.graphics.Color.parseColor("#1769D0")
                 )
             }
         )
-        binding.tvSummary.text = when (list.size) {
-            0 -> "Nessun mittente bloccato"
-            1 -> "1 mittente bloccato"
-            else -> "${list.size} mittenti bloccati"
+        val domini = list.count { it.startsWith("@") }
+        val singoli = list.size - domini
+        binding.tvSummary.text = when {
+            list.isEmpty() -> "Nessun mittente bloccato"
+            domini == 0 && singoli == 1 -> "1 indirizzo bloccato"
+            domini == 0 -> "$singoli indirizzi bloccati"
+            singoli == 0 && domini == 1 -> "1 dominio bloccato"
+            singoli == 0 -> "$domini domini bloccati"
+            else -> "$singoli indirizzi e $domini domini bloccati"
         }
         binding.tvEmpty.text =
             "Nessun mittente bloccato.\nPuoi aggiungerli selezionando le email nella posta."
@@ -82,8 +95,12 @@ class BlacklistActivity : AppCompatActivity() {
         ActionPanel.show(
             context = this,
             title = address,
-            subtitle = "Mittente bloccato",
-            state = "I messaggi da questo indirizzo vengono spostati nel Cestino " +
+            subtitle = if (address.startsWith("@")) "Dominio bloccato" else "Mittente bloccato",
+            state = if (address.startsWith("@"))
+                "Qualunque indirizzo che finisce con $address viene spostato nel " +
+                    "Cestino al primo controllo della posta, anche se la parte prima " +
+                    "della chiocciola cambia ogni volta."
+            else "I messaggi da questo indirizzo vengono spostati nel Cestino " +
                 "al primo controllo della posta.",
             actions = listOf(
                 ActionPanel.Action("Togli dalla blacklist") {
@@ -113,15 +130,21 @@ class BlacklistActivity : AppCompatActivity() {
         }
         AlertDialog.Builder(this)
             .setTitle("Blocca un mittente")
-            .setMessage("Puoi inserire un indirizzo intero o solo una parte, " +
-                "per esempio un dominio come offerte.it")
+            .setMessage(
+                "Scrivi un indirizzo intero per bloccare solo quello, " +
+                    "oppure solo il dominio (per esempio badgerplanet.com) per " +
+                    "bloccare qualunque indirizzo che arriva da lì."
+            )
             .setView(campo)
             .setPositiveButton("Blocca") { _, _ ->
                 val v = campo.text?.toString()?.trim().orEmpty()
-                if (v.isNotBlank()) {
+                if (v.isBlank()) return@setPositiveButton
+                if (!v.contains("@") && v.contains('.')) {
+                    store.addDomain(v)
+                } else {
                     store.add(v)
-                    refresh()
                 }
+                refresh()
             }
             .setNegativeButton("Annulla", null)
             .show()

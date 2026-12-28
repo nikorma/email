@@ -4,10 +4,14 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.niko.liberomail.data.CheckLog
 import com.niko.liberomail.data.CredentialStore
 import com.niko.liberomail.data.ForwardLog
 import com.niko.liberomail.data.NewsletterPolicyStore
@@ -28,7 +32,13 @@ class MailCheckWorker(
 
     override suspend fun doWork(): Result {
         val store = CredentialStore(applicationContext)
-        if (!store.isLoggedIn) return Result.success()
+        if (!store.isLoggedIn) {
+            CheckLog.record(applicationContext, "nessun account collegato", 0, 0)
+            return Result.success()
+        }
+
+        // I canali vanno creati anche quando l'app non è mai stata aperta
+        NotificationHelper.ensureChannel(applicationContext)
 
         return try {
             val client = MailClient(
@@ -49,22 +59,42 @@ class MailCheckWorker(
             val rules = Rules.effective(applicationContext)
             val newer = client.fetchNewerThan(lastUid, limit = 30, rules = rules)
 
+            var notificati = 0
             if (newer.isNotEmpty()) {
                 // Alla prima esecuzione impostiamo solo il riferimento, senza
                 // notificare la posta già presente.
                 if (lastUid != 0L) {
                     newer.filter { !it.seen }.forEach { msg ->
                         NotificationHelper.notifyNewEmail(applicationContext, msg)
+                        notificati++
                     }
                 }
                 store.lastNotifiedUid = newer.maxOf { it.uid }
             }
 
+            CheckLog.record(
+                applicationContext,
+                outcome = when {
+                    lastUid == 0L -> "primo controllo: presa nota della posta già presente"
+                    notificati > 0 -> "trovati messaggi nuovi, avvisi inviati"
+                    else -> "nessun messaggio nuovo"
+                },
+                nuovi = newer.size,
+                notificati = notificati
+            )
+
             notifyNewMailingLists(client)
             wakeSnoozed(client)
 
             Result.success()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CheckLog.record(
+                applicationContext,
+                outcome = "controllo non riuscito",
+                nuovi = 0,
+                notificati = 0,
+                error = e.message ?: e.javaClass.simpleName
+            )
             Result.retry()
         }
     }
@@ -127,6 +157,27 @@ class MailCheckWorker(
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
+        }
+
+        /** Nome del controllo periodico, per leggerne lo stato. */
+        const val UNIQUE_NAME = WORK_NAME
+
+        /** Controllo immediato, lanciato dalla schermata delle notifiche. */
+        fun runNow(context: Context) {
+            val request = OneTimeWorkRequestBuilder<MailCheckWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "controllo_email_adesso",
+                ExistingWorkPolicy.REPLACE,
                 request
             )
         }

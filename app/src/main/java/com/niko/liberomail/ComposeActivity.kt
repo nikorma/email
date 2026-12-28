@@ -244,6 +244,7 @@ class ComposeActivity : AppCompatActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
             android.R.id.home -> { finish(); true }
+            R.id.action_attach -> { chooseDocuments(); true }
             R.id.action_send -> { send(); true }
             else -> super.onOptionsItemSelected(item)
         }

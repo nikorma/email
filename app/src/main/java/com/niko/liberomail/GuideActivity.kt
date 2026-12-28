@@ -303,6 +303,31 @@ class GuideActivity : AppCompatActivity() {
                     "o svuotare tutto l'elenco."
             ),
 
+            step(
+                "Gli avvisi delle email nuove",
+                "Il riquadro \"Notifiche\" dice riga per riga se gli avvisi possono " +
+                    "arrivare: permesso concesso, avvisi attivi nelle impostazioni di " +
+                    "Android, risparmio energia, controllo automatico e data dell'ultimo " +
+                    "controllo. Le righe con il bollino rosso si sistemano toccandole.\n\n" +
+                    "La cosa che conta di più è togliere il risparmio energia all'app: " +
+                    "senza, Android blocca i controlli quando il telefono è fermo. " +
+                    "Dal menu puoi anche mandarti un avviso di prova.",
+                "Apri le notifiche"
+            ) { open(NotificationsActivity::class.java) },
+            step(
+                "Mittenti che cambiano nome ogni volta",
+                "Certa posta indesiderata arriva da indirizzi come " +
+                    "lidl2026@badgerplanet.com: il dominio resta lo stesso ma la parte " +
+                    "prima della chiocciola cambia a ogni invio, così bloccare il " +
+                    "singolo indirizzo non serve a niente.\n\n" +
+                    "Tocca il mittente e scegli \"Blocca tutto il dominio\", oppure " +
+                    "selezionando più messaggi scegli l'opzione sui domini. Nel riquadro " +
+                    "Domini trovi gli stessi comandi con il conteggio dei messaggi. " +
+                    "Aprendo una email, l'app segnala da sola quando un indirizzo " +
+                    "richiama un marchio noto ma scrive da un dominio estraneo.",
+                "Apri i bloccati"
+            ) { open(BlacklistActivity::class.java) },
+
             GuideItem.Section("Se qualcosa non torna"),
 
             step(

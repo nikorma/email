@@ -101,9 +101,14 @@ class DomainsActivity : AppCompatActivity() {
         messages.filter { it.domain == domain }.map { it.uid }
 
     private fun showActions(stat: DomainStat) {
+        val blacklist = com.niko.liberomail.data.BlacklistStore(this)
+        val giaBloccato = blacklist.containsDomain(stat.domain)
+
         val options = arrayOf(
             "Elimina tutte (${stat.total})",
-            "Sposta tutte in un'altra cartella"
+            "Sposta tutte in un'altra cartella",
+            if (giaBloccato) "Sblocca il dominio @${stat.domain}"
+            else "Blocca tutto il dominio @${stat.domain}"
         )
         AlertDialog.Builder(this)
             .setTitle(stat.domain)
@@ -111,10 +116,53 @@ class DomainsActivity : AppCompatActivity() {
                 when (which) {
                     0 -> confirmDelete(stat)
                     1 -> chooseTargetFolder(stat)
+                    2 -> if (giaBloccato) {
+                        blacklist.removeDomain(stat.domain)
+                        android.widget.Toast.makeText(
+                            this, "@${stat.domain} sbloccato", android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        confirmBlockDomain(stat)
+                    }
                 }
             }
             .setNegativeButton("Annulla", null)
             .show()
+    }
+
+    /**
+     * Blocca l'intero dominio: utile quando il mittente cambia di volta in
+     * volta la parte prima della chiocciola ma il dominio resta lo stesso.
+     */
+    private fun confirmBlockDomain(stat: DomainStat) {
+        AlertDialog.Builder(this)
+            .setTitle("Bloccare @${stat.domain}?")
+            .setMessage(
+                "Qualunque indirizzo di questo dominio finirà nel Cestino appena " +
+                    "arriva, anche se la parte prima della chiocciola cambia ogni volta.\n\n" +
+                    "In questa cartella ci sono ${stat.total} messaggi da questo dominio: " +
+                    "puoi eliminarli adesso oppure lasciarli dove sono."
+            )
+            .setPositiveButton("Blocca ed elimina") { _, _ ->
+                com.niko.liberomail.data.BlacklistStore(this).addDomain(stat.domain)
+                confirmDeleteSilent(stat)
+            }
+            .setNeutralButton("Solo blocca") { _, _ ->
+                com.niko.liberomail.data.BlacklistStore(this).addDomain(stat.domain)
+                android.widget.Toast.makeText(
+                    this, "@${stat.domain} bloccato", android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    private fun confirmDeleteSilent(stat: DomainStat) {
+        runAction("Eliminazione") {
+            withContext(Dispatchers.IO) {
+                client().deleteMessages(folderName, uidsFor(stat.domain))
+            }
+        }
     }
 
     private fun confirmDelete(stat: DomainStat) {

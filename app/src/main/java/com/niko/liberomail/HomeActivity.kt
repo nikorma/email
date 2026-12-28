@@ -89,6 +89,8 @@ class HomeActivity : AppCompatActivity() {
         animateOpening()
         loadUnread()
 
+        askNotificationPermission()
+
         if (!GuideActivity.wasSeen(this)) {
             startActivity(Intent(this, GuideActivity::class.java))
         } else if (UserProfile.shouldAsk(this)) {
@@ -172,6 +174,63 @@ class HomeActivity : AppCompatActivity() {
             if (nome.isNotBlank()) nome.first().uppercaseChar().toString() else a.initial
     }
 
+    // ---------- Permesso notifiche ----------
+
+    private val permessoNotifiche =
+        registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+        ) { concesso ->
+            if (!concesso) {
+                android.widget.Toast.makeText(
+                    this,
+                    "Senza questo permesso l'app non può avvisarti delle email nuove. " +
+                        "Puoi concederlo dal riquadro Notifiche.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+    /**
+     * Da Android 13 gli avvisi vanno autorizzati dall'utente: senza questo
+     * permesso le notifiche delle email nuove non compaiono affatto.
+     */
+    private fun askNotificationPermission() {
+        com.niko.liberomail.util.NotificationHelper.ensureChannel(this)
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+
+        val concesso = ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.POST_NOTIFICATIONS
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (concesso) return
+
+        if (NotificationPrompt.alreadyAsked(this)) return
+        NotificationPrompt.markAsked(this)
+
+        AlertDialog.Builder(this)
+            .setTitle("Vuoi essere avvisato delle email nuove?")
+            .setMessage(
+                "Per mostrarti un avviso quando arriva un messaggio, Android chiede " +
+                    "il tuo permesso. Senza, l'app controlla comunque la posta ma " +
+                    "resta muta."
+            )
+            .setPositiveButton("Sì, avvisami") { _, _ ->
+                permessoNotifiche.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+            .setNegativeButton("Non ora", null)
+            .show()
+    }
+
+    /** Ricorda se il permesso è già stato chiesto una volta. */
+    private object NotificationPrompt {
+        fun alreadyAsked(c: android.content.Context) =
+            c.getSharedPreferences("notif_prompt", android.content.Context.MODE_PRIVATE)
+                .getBoolean("asked", false)
+
+        fun markAsked(c: android.content.Context) =
+            c.getSharedPreferences("notif_prompt", android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean("asked", true).apply()
+    }
+
     // ---------- Nome utente ----------
 
     private fun askName(primaVolta: Boolean) {
@@ -235,6 +294,9 @@ class HomeActivity : AppCompatActivity() {
         },
         Tile(R.drawable.ic_rule, "Regole", "Filtri e automazioni", R.color.accent_olive) {
             startActivity(Intent(this, RulesActivity::class.java))
+        },
+        Tile(R.drawable.ic_bell, "Notifiche", "Avvisi nuove email", R.color.accent_amber) {
+            startActivity(Intent(this, NotificationsActivity::class.java))
         }
     )
 
@@ -334,6 +396,7 @@ class HomeActivity : AppCompatActivity() {
             else "Attiva la frase del giorno"
         )
         labels.add("Mittenti bloccati")
+        labels.add("Stato delle notifiche")
         if (list.size > 1) labels.add("Rimuovi l'account attivo")
 
         AlertDialog.Builder(this)
@@ -356,6 +419,8 @@ class HomeActivity : AppCompatActivity() {
                     }
                     labels[which] == "Mittenti bloccati" ->
                         startActivity(Intent(this, BlacklistActivity::class.java))
+                    labels[which] == "Stato delle notifiche" ->
+                        startActivity(Intent(this, NotificationsActivity::class.java))
                     else -> confirmRemoveActive()
                 }
             }

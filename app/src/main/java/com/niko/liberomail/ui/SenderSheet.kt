@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import com.niko.liberomail.data.BlacklistStore
+import com.niko.liberomail.data.BrandCheck
 import com.niko.liberomail.data.ContactStore
 import com.niko.liberomail.data.EmailMessage
 import com.niko.liberomail.data.MailRule
@@ -72,11 +73,34 @@ object SenderSheet {
                 onChanged?.invoke()
             })
         } else {
-            items.add(ActionPanel.Action("Aggiungi alla blacklist") {
+            items.add(ActionPanel.Action("Blocca questo indirizzo") {
                 blacklist.add(address)
                 toast(context, "$address aggiunto alla blacklist")
                 onChanged?.invoke()
             })
+        }
+
+        // Blocco dell'intero dominio: serve quando il mittente cambia ogni
+        // volta la parte prima della chiocciola
+        val dominio = address.substringAfterLast('@', "").trim()
+        if (dominio.contains('.')) {
+            if (blacklist.containsDomain(dominio)) {
+                items.add(ActionPanel.Action("Sblocca il dominio @$dominio") {
+                    blacklist.removeDomain(dominio)
+                    toast(context, "@$dominio sbloccato")
+                    onChanged?.invoke()
+                })
+            } else {
+                items.add(ActionPanel.Action("Blocca tutto il dominio @$dominio") {
+                    blacklist.addDomain(dominio)
+                    toast(
+                        context,
+                        "@$dominio bloccato: anche gli altri indirizzi di " +
+                            "questo dominio finiranno nel Cestino"
+                    )
+                    onChanged?.invoke()
+                })
+            }
         }
 
         items.add(ActionPanel.Action("Aggiungi alla rubrica") {
@@ -94,7 +118,7 @@ object SenderSheet {
             }
         })
 
-        val stato = when (policy) {
+        var stato = when (policy) {
             NewsletterPolicyStore.Policy.UNDECIDED ->
                 if (message.isMailingList) "Mailing list, nessuna decisione presa" else ""
             NewsletterPolicyStore.Policy.KEEP -> "Impostato: tieni in arrivo"
@@ -102,7 +126,12 @@ object SenderSheet {
             NewsletterPolicyStore.Policy.UNSUBSCRIBED -> "Impostato: disiscritto"
         }
 
-        val statoFinale = if (blacklist.contains(address)) {
+        // Mittente che imita un marchio o con nome generato a macchina
+        val esito = BrandCheck.check(address)
+        val avviso = esito.spiegazione(address)
+        if (avviso != null) stato = if (stato.isBlank()) avviso else "$stato\n\n$avviso"
+
+        val statoFinale = if (blacklist.blocks(address)) {
             if (stato.isBlank()) "Mittente bloccato: la sua posta va nel Cestino"
             else "$stato · mittente bloccato"
         } else stato

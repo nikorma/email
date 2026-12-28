@@ -1608,6 +1608,24 @@ class MailClient(
             }
         }
 
+        // Marchio noto imitato da un dominio che non c'entra niente
+        if (vero.isNotBlank()) {
+            val esito = com.niko.liberomail.data.BrandCheck.check(vero)
+            if (esito.marchioImitato != null) {
+                sospetto = true
+                verificato = false
+                motivi.add(
+                    "L'indirizzo richiama \"${esito.marchioImitato}\" ma scrive da " +
+                        "${esito.dominio}, che non è un dominio di quel marchio."
+                )
+            } else if (esito.nomeGenerato) {
+                motivi.add(
+                    "La parte prima della chiocciola sembra generata a macchina: " +
+                        "tipico degli invii in massa dallo stesso dominio."
+                )
+            }
+        }
+
         // Risposta diretta verso un dominio diverso
         val rispondiA = try {
             (msg.replyTo?.firstOrNull() as? InternetAddress)?.address?.lowercase() ?: ""

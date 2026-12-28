@@ -2,6 +2,11 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
+        android:id="@+id/action_attach"
+        android:icon="@drawable/ic_attach_file"
+        android:title="Allega un documento"
+        app:showAsAction="ifRoom" />
+    <item
         android:id="@+id/action_send"
         android:icon="@drawable/ic_send"
         android:title="Invia"

@@ -14,21 +14,57 @@ import com.niko.liberomail.data.EmailMessage
 
 object NotificationHelper {
 
-    private const val CHANNEL_ID = "nuove_email"
-    private const val CHANNEL_NAME = "Nuove email"
+    /**
+     * Canali nuovi: Android non cambia l'importanza di un canale già creato,
+     * quindi per far comparire gli avvisi in primo piano serve un ID diverso
+     * da quello usato nelle versioni precedenti.
+     */
+    const val CHANNEL_EMAIL = "nuove_email_avviso"
+    const val CHANNEL_INFO = "avvisi_posta_info"
+
+    private const val GROUP_EMAIL = "gruppo_nuove_email"
+    private const val ID_SUMMARY = 10_001
 
     fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Avvisi di nuovi messaggi nella casella Libero"
-            }
-            val nm = context.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+
+        val email = NotificationChannel(
+            CHANNEL_EMAIL,
+            "Nuove email",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Avvisa appena arriva un messaggio nuovo"
+            enableVibration(true)
+            enableLights(true)
+            setShowBadge(true)
         }
+        nm.createNotificationChannel(email)
+
+        val info = NotificationChannel(
+            CHANNEL_INFO,
+            "Mailing list e promemoria",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Nuove mailing list e messaggi rimandati che tornano"
+            setShowBadge(true)
+        }
+        nm.createNotificationChannel(info)
+
+        // Toglie il canale vecchio, che era a importanza normale
+        try { nm.deleteNotificationChannel("nuove_email") } catch (_: Exception) {}
+    }
+
+    /** Vero se il telefono lascia passare gli avvisi dell'app. */
+    fun notificationsAllowed(context: Context): Boolean =
+        NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    /** Vero se il canale delle email è attivo e non silenziato. */
+    fun emailChannelOn(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        val ch = nm.getNotificationChannel(CHANNEL_EMAIL) ?: return false
+        return ch.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     fun notifyNewEmail(context: Context, message: EmailMessage) {
@@ -44,21 +80,70 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, CHANNEL_EMAIL)
             .setSmallIcon(R.drawable.ic_mail)
             .setContentTitle(message.contact)
             .setContentText(message.subject)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message.subject))
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_EMAIL)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setGroup(GROUP_EMAIL)
             .setContentIntent(pending)
             .build()
 
         try {
-            NotificationManagerCompat.from(context)
-                .notify(message.uid.toInt(), notification)
+            val nm = NotificationManagerCompat.from(context)
+            nm.notify(message.uid.toInt(), notification)
+
+            // Riepilogo del gruppo, richiesto da Android quando le notifiche
+            // dello stesso tipo sono più di una
+            val summary = NotificationCompat.Builder(context, CHANNEL_EMAIL)
+                .setSmallIcon(R.drawable.ic_mail)
+                .setContentTitle("Nuova posta")
+                .setGroup(GROUP_EMAIL)
+                .setGroupSummary(true)
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .build()
+            nm.notify(ID_SUMMARY, summary)
         } catch (_: SecurityException) {
             // permesso notifiche non concesso: ignora silenziosamente
+        }
+    }
+
+    /** Avviso di prova, per controllare che gli avvisi arrivino davvero. */
+    fun notifyTest(context: Context): Boolean {
+        ensureChannel(context)
+        val intent = Intent(context, InboxActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        val pending = PendingIntent.getActivity(
+            context, 999, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL_EMAIL)
+            .setSmallIcon(R.drawable.ic_mail)
+            .setContentTitle("Avviso di prova")
+            .setContentText("Se vedi questo, le notifiche funzionano.")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "Se vedi questo messaggio, il telefono lascia passare gli avvisi " +
+                        "dell'app. Se le email nuove non ti avvisano lo stesso, il " +
+                        "problema è il risparmio energia."
+                )
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(998, n)
+            true
+        } catch (_: SecurityException) {
+            false
         }
     }
 
@@ -66,7 +151,7 @@ object NotificationHelper {
     fun notifySnoozedBack(context: Context, contact: String, subject: String) {
         ensureChannel(context)
 
-        val intent = Intent(context, com.niko.liberomail.InboxActivity::class.java).apply {
+        val intent = Intent(context, InboxActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         }
         val pending = PendingIntent.getActivity(
@@ -74,7 +159,7 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, CHANNEL_INFO)
             .setSmallIcon(R.drawable.ic_mail)
             .setContentTitle("Tornato come da te richiesto")
             .setContentText(subject)
@@ -106,9 +191,9 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, CHANNEL_INFO)
             .setSmallIcon(R.drawable.ic_mail)
-            .setContentTitle("Nuova mailing list: " + name)
+            .setContentTitle("Nuova mailing list: $name")
             .setContentText("Tocca per decidere cosa farne")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(

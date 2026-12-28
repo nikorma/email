@@ -463,33 +463,56 @@ class InboxActivity : AppCompatActivity() {
             return
         }
 
-        val elenco = indirizzi.take(8).joinToString("\n• ", prefix = "• ")
-        val extra = if (indirizzi.size > 8) "\n… e altri ${indirizzi.size - 8}" else ""
+        val domini = indirizzi
+            .map { it.substringAfterLast('@', "").trim().lowercase() }
+            .filter { it.contains('.') }
+            .distinct()
+
+        val voci = mutableListOf<String>()
+        val azioni = mutableListOf<() -> Unit>()
+
+        voci.add("Blocca questi indirizzi ed elimina i messaggi")
+        azioni.add { applyBlacklist(indirizzi, uids.toList(), domini = false) }
+
+        voci.add("Blocca questi indirizzi, lascia i messaggi")
+        azioni.add { applyBlacklist(indirizzi, emptyList(), domini = false) }
+
+        if (domini.isNotEmpty()) {
+            val quali = domini.take(3).joinToString(", ") { "@$it" } +
+                if (domini.size > 3) "…" else ""
+            voci.add("Blocca tutto il dominio ($quali) ed elimina")
+            azioni.add { applyBlacklist(domini, uids.toList(), domini = true) }
+        }
+
+        val elenco = indirizzi.take(6).joinToString("\n• ", prefix = "• ")
+        val extra = if (indirizzi.size > 6) "\n… e altri ${indirizzi.size - 6}" else ""
 
         AlertDialog.Builder(this)
             .setTitle("Bloccare ${indirizzi.size} mittenti?")
             .setMessage(
-                "$elenco$extra\n\nLa loro posta andrà nel Cestino appena arriva. " +
-                    "Puoi toglierli quando vuoi dalla schermata Bloccati."
+                "$elenco$extra\n\nSe il mittente cambia ogni volta la parte prima " +
+                    "della chiocciola ma il dominio resta lo stesso, conviene bloccare " +
+                    "tutto il dominio."
             )
-            .setPositiveButton("Blocca ed elimina") { _, _ ->
-                applyBlacklist(indirizzi, uids.toList())
-            }
-            .setNeutralButton("Solo blocca") { _, _ ->
-                applyBlacklist(indirizzi, emptyList())
-            }
+            .setItems(voci.toTypedArray()) { _, which -> azioni[which]() }
             .setNegativeButton("Annulla", null)
             .show()
     }
 
-    private fun applyBlacklist(indirizzi: List<String>, daEliminare: List<Long>) {
-        com.niko.liberomail.data.BlacklistStore(this).addAll(indirizzi)
+    private fun applyBlacklist(
+        indirizzi: List<String>,
+        daEliminare: List<Long>,
+        domini: Boolean
+    ) {
+        val store = com.niko.liberomail.data.BlacklistStore(this)
+        if (domini) indirizzi.forEach { store.addDomain(it) } else store.addAll(indirizzi)
         adapter.exitSelection()
 
         if (daEliminare.isEmpty()) {
             android.widget.Toast.makeText(
                 this,
-                "${indirizzi.size} mittenti bloccati",
+                if (domini) "${indirizzi.size} domini bloccati"
+                else "${indirizzi.size} mittenti bloccati",
                 android.widget.Toast.LENGTH_LONG
             ).show()
             loadMail(showSpinner = true)
@@ -506,8 +529,9 @@ class InboxActivity : AppCompatActivity() {
             binding.progress.visibility = View.GONE
             android.widget.Toast.makeText(
                 this@InboxActivity,
-                if (ok) "${indirizzi.size} mittenti bloccati e messaggi cestinati"
-                else "Mittenti bloccati, ma i messaggi non sono stati cestinati",
+                if (ok) "${indirizzi.size} ${if (domini) "domini" else "mittenti"} " +
+                    "bloccati e messaggi cestinati"
+                else "Blocco salvato, ma i messaggi non sono stati cestinati",
                 android.widget.Toast.LENGTH_LONG
             ).show()
             loadMail(showSpinner = true)
