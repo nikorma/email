@@ -159,16 +159,26 @@ class MessageActivity : AppCompatActivity() {
             allegati = lista
             if (lista.isEmpty()) return@launch
 
-            binding.tvAttachmentsTitle.text = when (lista.size) {
-                1 -> "1 allegato"
-                else -> "${lista.size} allegati"
+            val veri = lista.count { !it.inlineImage }
+            val immagini = lista.size - veri
+            binding.tvAttachmentsTitle.text = when {
+                veri == 0 && immagini == 1 -> "1 immagine nel messaggio"
+                veri == 0 -> "$immagini immagini nel messaggio"
+                veri == 1 && immagini == 0 -> "1 allegato"
+                immagini == 0 -> "$veri allegati"
+                veri == 1 -> "1 allegato e $immagini nel testo"
+                else -> "$veri allegati e $immagini nel testo"
             }
 
             for (a in lista) {
                 val chip = com.niko.liberomail.databinding.ItemAttachmentChipBinding
                     .inflate(layoutInflater, binding.rowAttachments, false)
                 chip.tvName.text = a.fileName
-                chip.tvSize.text = a.readableSize.ifBlank { a.kind }
+                chip.tvSize.text = when {
+                    a.inlineImage -> listOf("nel testo", a.readableSize)
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                    else -> a.readableSize.ifBlank { a.kind }
+                }
                 chip.tvKind.text = a.kind
                 chip.chipCard.setOnClickListener { showAttachmentActions(a) }
                 binding.rowAttachments.addView(chip.root)
@@ -177,6 +187,35 @@ class MessageActivity : AppCompatActivity() {
             binding.boxAttachments.visibility = View.VISIBLE
             binding.boxAttachments.alpha = 0f
             binding.boxAttachments.animate().alpha(1f).setDuration(260).start()
+        }
+    }
+
+    /** Struttura del messaggio, da mostrare quando un allegato non compare. */
+    private fun showPartsDiagnostics() {
+        binding.progress.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val testo = runCatching {
+                kotlinx.coroutines.withTimeout(60_000) {
+                    withContext(Dispatchers.IO) { client().describeParts(folderName, uid) }
+                }
+            }.getOrElse { "Errore: ${it.message ?: it.javaClass.simpleName}" }
+            binding.progress.visibility = View.GONE
+
+            AlertDialog.Builder(this@MessageActivity)
+                .setTitle("Struttura del messaggio")
+                .setMessage(testo)
+                .setPositiveButton("Copia") { _, _ ->
+                    val cm = getSystemService(CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    cm.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Struttura", testo)
+                    )
+                    android.widget.Toast.makeText(
+                        this@MessageActivity, "Copiato", android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                .setNegativeButton("Chiudi", null)
+                .show()
         }
     }
 
@@ -297,6 +336,7 @@ class MessageActivity : AppCompatActivity() {
             android.R.id.home -> { finish(); true }
             R.id.action_delete -> { confirmDelete(); true }
             R.id.action_sender -> { showSenderSheet(); true }
+            R.id.action_attachments_diag -> { showPartsDiagnostics(); true }
             R.id.action_snooze -> { showSnoozeOptions(); true }
             R.id.action_reply -> { reply(all = false); true }
             R.id.action_reply_all -> { reply(all = true); true }

@@ -13,7 +13,9 @@ data class AttachmentRef(
     val partPath: String,
     val fileName: String,
     val mimeType: String,
-    val sizeBytes: Int
+    val sizeBytes: Int,
+    /** true per le immagini incorporate nel testo (firme, loghi, foto nel corpo). */
+    val inlineImage: Boolean = false
 ) : Serializable {
 
     /** Dimensione leggibile, es. "1,2 MB". */

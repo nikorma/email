@@ -11,8 +11,8 @@ android {
         applicationId = "com.niko.liberomail"
         minSdk = 26
         targetSdk = 34
-        versionCode = 28
-        versionName = "28.0"
+        versionCode = 29
+        versionName = "29.0"
     }
 
     buildTypes {
@@ -34,6 +34,7 @@ android {
     }
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
     packaging {
         resources {

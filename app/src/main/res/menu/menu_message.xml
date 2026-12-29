@@ -25,6 +25,10 @@
         android:title="Rimanda a dopo"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_attachments_diag"
+        android:title="Allegati: struttura del messaggio"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_sender"
         android:title="Mittente e opzioni"
         app:showAsAction="never" />

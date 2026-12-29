@@ -350,7 +350,7 @@ class MailClient(
             if (!msg.isMimeType("multipart/*")) return false
             val trovati = ArrayList<AttachmentRef>()
             walkAttachments(msg, "", trovati)
-            trovati.isNotEmpty()
+            trovati.any { !it.inlineImage }
         } catch (_: Exception) {
             false
         } catch (_: OutOfMemoryError) {
@@ -1154,7 +1154,7 @@ class MailClient(
         out: MutableList<AttachmentRef>,
         depth: Int = 0
     ) {
-        if (depth > 8 || out.size > 60) return
+        if (depth > 10 || out.size > 80) return
 
         val nome = try { decode(part.fileName) } catch (_: Exception) { null }
         val tipo = try {
@@ -1162,7 +1162,7 @@ class MailClient(
         } catch (_: Exception) { "" }
 
         // Un messaggio allegato (.eml) e' un allegato, non si entra dentro
-        if (tipo.startsWith("message/rfc822")) {
+        if (tipo.startsWith("message/")) {
             if (path.isNotEmpty()) {
                 out.add(
                     AttachmentRef(
@@ -1176,39 +1176,161 @@ class MailClient(
             return
         }
 
-        if (tipo.startsWith("multipart/")) {
+        if (tipo.startsWith("multipart/") || tipo.isBlank() && path.isEmpty()) {
             val mp = try { part.content as? Multipart } catch (_: Exception) {
                 null
-            } catch (_: OutOfMemoryError) { null } ?: return
-            val count = try { mp.count } catch (_: Exception) { 0 }
-            for (i in 0 until count) {
-                val figlio = try { mp.getBodyPart(i) } catch (_: Exception) { null } ?: continue
-                val figlioPath = if (path.isEmpty()) "${i + 1}" else "$path.${i + 1}"
-                walkAttachments(figlio, figlioPath, out, depth + 1)
+            } catch (_: OutOfMemoryError) { null }
+
+            if (mp != null) {
+                val count = try { mp.count } catch (_: Exception) { 0 }
+                for (i in 0 until count) {
+                    val figlio = try { mp.getBodyPart(i) } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    val figlioPath = if (path.isEmpty()) "${i + 1}" else "$path.${i + 1}"
+                    walkAttachments(figlio, figlioPath, out, depth + 1)
+                }
+                return
             }
-            return
+            if (tipo.startsWith("multipart/")) return
         }
 
         if (path.isEmpty()) return
 
         val disp = try { part.disposition } catch (_: Exception) { null }
-        val allegato = (disp != null && disp.equals(Part.ATTACHMENT, true)) ||
-            !nome.isNullOrBlank()
-        if (!allegato) return
-
-        // Immagine incorporata nel corpo: non la mostriamo come allegato
-        val cid = try { part.getHeader("Content-ID")?.firstOrNull() } catch (_: Exception) { null }
+        val attaccato = disp != null && disp.equals(Part.ATTACHMENT, true)
         val inline = disp != null && disp.equals(Part.INLINE, true)
-        if (inline && !cid.isNullOrBlank() && tipo.startsWith("image/")) return
+        val cid = try {
+            part.getHeader("Content-ID")?.firstOrNull()
+        } catch (_: Exception) { null }
+
+        // Il testo del messaggio non è un allegato, a meno che non sia
+        // dichiarato tale o abbia un nome file suo (es. "note.txt")
+        val eTesto = tipo == "text/plain" || tipo == "text/html" ||
+            tipo == "text/x-amp-html"
+        if (eTesto && !attaccato && nome.isNullOrBlank()) return
+
+        // Immagine incorporata nel corpo: la mostriamo in fondo, segnata
+        // come "nel testo", invece di nasconderla del tutto
+        val immagineNelTesto = !attaccato && tipo.startsWith("image/") &&
+            (inline || !cid.isNullOrBlank())
+
+        val size = try { part.size } catch (_: Exception) { -1 }
 
         out.add(
             AttachmentRef(
                 partPath = path,
-                fileName = nome ?: "allegato",
+                fileName = nome?.takeIf { it.isNotBlank() } ?: nomeDaTipo(tipo, path),
                 mimeType = tipo.ifBlank { "application/octet-stream" },
-                sizeBytes = try { part.size } catch (_: Exception) { -1 }
+                sizeBytes = size,
+                inlineImage = immagineNelTesto
             )
         )
+    }
+
+    /** Nome di comodo quando il mittente non ne ha messo uno. */
+    private fun nomeDaTipo(tipo: String, path: String): String {
+        val ext = when {
+            tipo.endsWith("/pdf") -> "pdf"
+            tipo == "image/jpeg" -> "jpg"
+            tipo == "image/png" -> "png"
+            tipo == "image/gif" -> "gif"
+            tipo == "image/webp" -> "webp"
+            tipo == "image/heic" -> "heic"
+            tipo == "text/calendar" -> "ics"
+            tipo == "text/csv" -> "csv"
+            tipo == "text/plain" -> "txt"
+            tipo == "text/html" -> "html"
+            tipo.endsWith("/zip") -> "zip"
+            tipo.contains("wordprocessingml") -> "docx"
+            tipo.contains("spreadsheetml") -> "xlsx"
+            tipo.contains("presentationml") -> "pptx"
+            tipo == "application/msword" -> "doc"
+            tipo == "application/vnd.ms-excel" -> "xls"
+            tipo.startsWith("audio/") -> tipo.substringAfter('/')
+            tipo.startsWith("video/") -> tipo.substringAfter('/')
+            else -> "dat"
+        }
+        return "allegato-$path.$ext"
+    }
+
+    /**
+     * Struttura del messaggio in chiaro: serve quando un allegato non
+     * compare e bisogna capire com'e' fatta la email.
+     */
+    fun describeParts(folderName: String, uid: Long): String = withStore { store ->
+        val folder = store.getFolder(folderName)
+        if (!folder.exists()) {
+            "Cartella non trovata: $folderName"
+        } else {
+            folder.open(Folder.READ_ONLY)
+            try {
+                val msg = (folder as javax.mail.UIDFolder).getMessageByUID(uid)
+                    ?: return@withStore "Messaggio non trovato (uid $uid)"
+                val sb = StringBuilder()
+                sb.append("Cartella: ").append(folderName).append("\n")
+                sb.append("UID: ").append(uid).append("\n")
+                sb.append("Tipo: ").append(
+                    try { msg.contentType } catch (_: Exception) { "?" }
+                ).append("\n")
+                sb.append("Dimensione: ").append(
+                    try { msg.size } catch (_: Exception) { -1 }
+                ).append(" byte\n\n")
+                describeInto(msg, "", sb, 0)
+
+                val trovati = ArrayList<AttachmentRef>()
+                try { walkAttachments(msg, "", trovati) } catch (_: Exception) {}
+                sb.append("\nAllegati riconosciuti: ").append(trovati.size).append("\n")
+                for (a in trovati) {
+                    sb.append(" • ").append(a.partPath).append(" ")
+                        .append(a.fileName)
+                        .append(if (a.inlineImage) " (nel testo)" else "")
+                        .append("\n")
+                }
+                sb.toString()
+            } catch (e: Exception) {
+                "Errore nella lettura: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                try { folder.close(false) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun describeInto(part: Part, path: String, sb: StringBuilder, depth: Int) {
+        if (depth > 10) return
+        val tipo = try {
+            (part.contentType ?: "").substringBefore(';').trim()
+        } catch (_: Exception) { "?" }
+        val disp = try { part.disposition } catch (_: Exception) { null }
+        val nome = try { decode(part.fileName) } catch (_: Exception) { null }
+        val size = try { part.size } catch (_: Exception) { -1 }
+        val cid = try {
+            part.getHeader("Content-ID")?.firstOrNull()
+        } catch (_: Exception) { null }
+
+        if (path.isNotEmpty()) {
+            sb.append("  ".repeat(depth - 1)).append("[").append(path).append("] ")
+                .append(tipo)
+                .append(" disp=").append(disp ?: "-")
+                .append(" nome=").append(nome ?: "-")
+                .append(" size=").append(size)
+            if (!cid.isNullOrBlank()) sb.append(" cid=sì")
+            sb.append("\n")
+        }
+
+        if (tipo.lowercase().startsWith("multipart/")) {
+            val mp = try { part.content as? Multipart } catch (_: Exception) { null }
+            if (mp == null) {
+                sb.append("  ".repeat(depth)).append("(contenuto non leggibile)\n")
+                return
+            }
+            val count = try { mp.count } catch (_: Exception) { 0 }
+            for (i in 0 until count) {
+                val figlio = try { mp.getBodyPart(i) } catch (_: Exception) { null } ?: continue
+                val figlioPath = if (path.isEmpty()) "${i + 1}" else "$path.${i + 1}"
+                describeInto(figlio, figlioPath, sb, depth + 1)
+            }
+        }
     }
 
     /** Ritrova una parte dal suo percorso, es. "1.3". */
@@ -1242,7 +1364,8 @@ class MailClient(
                     } catch (_: Exception) {
                     } catch (_: OutOfMemoryError) {
                     }
-                    out
+                    // Prima gli allegati veri, in fondo le immagini del testo
+                    out.sortedBy { if (it.inlineImage) 1 else 0 }
                 } finally {
                     try { folder.close(false) } catch (_: Exception) {}
                 }
@@ -1322,7 +1445,7 @@ class MailClient(
                             val contatto = if (isSent) formatRecipient(msg) else formatFrom(msg)
                             val data = (msg.receivedDate ?: msg.sentDate)?.time ?: 0L
 
-                            for (a in parti) {
+                            for (a in parti.filter { !it.inlineImage }) {
                                 risultato.add(
                                     AttachmentInfo(
                                         uid = uid,

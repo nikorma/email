@@ -351,6 +351,25 @@ class GuideActivity : AppCompatActivity() {
                 "Nel menu della posta mostra i nomi tecnici delle cartelle sul server e quanti " +
                     "messaggi contengono. Serve quando una cartella sembra vuota: capita che il " +
                     "gestore ne tenga due con lo stesso nome."
+            ),
+            step(
+                "Allegati che non si vedono",
+                "Aprendo una email con allegati compare la fascia con le pastiglie " +
+                    "sotto l'intestazione. Se sai che il messaggio ha un allegato e la " +
+                    "fascia non c'è, apri il menu in alto a destra e scegli " +
+                    "\"Allegati: struttura del messaggio\": mostra com'è fatta la email " +
+                    "parte per parte e quanti allegati l'app ha riconosciuto. " +
+                    "Il pulsante Copia mette tutto negli appunti, così lo puoi " +
+                    "mandare a chi segue l'app."
+            ),
+
+            GuideItem.Section("Questa app"),
+            step(
+                "Versione installata",
+                "Stai usando la versione ${BuildConfig.VERSION_NAME} " +
+                    "(build ${BuildConfig.VERSION_CODE}). Quando scarichi un " +
+                    "aggiornamento, controlla qui che il numero sia cambiato: " +
+                    "se è rimasto lo stesso, l'installazione non è andata a buon fine."
             )
         )
     }
